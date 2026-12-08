@@ -7,9 +7,12 @@
 
 Each phase runs a terminal agent harness headlessly, chosen per phase as
 `harness[:model]`. The model string is passed verbatim to the harness's own
---model flag. All work happens in a fresh git worktree on a new branch; the
-plan, critiques and logs are left in `.auto-improve/` inside that worktree
-(self-ignored, never committed).
+--model flag. All work happens in a fresh git worktree on a new branch
+`auto-improve/<run id>`. Working files (plan, critiques, logs) live in the
+self-ignored `.auto-improve/` inside it. On success the plan and final
+critique are committed to the branch as a last commit and the worktree is
+removed, leaving just the branch. A failed run keeps its worktree for
+inspection (remove it with --cleanup).
 
 Example:
     tools/auto_improve.py --plan claude:opus --critique opencode:openai/gpt-5 \\
@@ -316,20 +319,42 @@ class Run:
     def implement(self) -> None:
         self.agent("implement", self.args.implement, IMPLEMENT_PROMPT)
 
+    def finish(self) -> None:
+        """Commit the plan and final critique, then remove the worktree, leaving only the branch.
+
+        The worktree is kept if the implementer left uncommitted changes, so nothing is lost.
+        """
+        if self.args.dry_run:
+            print(f"finish     commit plan + final critique; remove worktree, keep branch {self.branch}")
+            return
+        self.committed = [p for p in (self.plan_rel, self.critique_rel, self.notes_rel)
+                          if (self.worktree / p).is_file()]
+        try:
+            # -f: .auto-improve/ ignores itself so the implementer can't commit it by accident
+            self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
+            self.git("commit", "-q", "-m", f"Add auto-improve plan and critique (run {self.run_id})",
+                     cwd=self.worktree)
+            self.dirty = self.git("status", "--porcelain", cwd=self.worktree)
+            self.set_status("done")  # before removal, so --watch sees it
+            if not self.dirty:
+                # --force only because of ignored build output (.env, venv...); tree is clean
+                self.git("worktree", "remove", "--force", str(self.worktree))
+        except subprocess.CalledProcessError as exc:
+            raise PipelineError(f"finishing failed: {' '.join(exc.cmd)}: {exc.stderr.strip()}")
+
     def summary(self) -> None:
         if self.args.dry_run:
             return
         commits = self.git("log", "--oneline", f"{self.args.base}..{self.branch}")
-        dirty = self.git("status", "--porcelain", cwd=self.worktree)
         print("\n=== auto-improve finished ===")
-        print(f"branch     {self.branch}")
-        print(f"worktree   {self.worktree}")
-        print(f"artifacts  {self.art}")
+        print(f"branch     {self.branch}   (git switch {self.branch})")
         for i, v in enumerate(self.verdicts, 1):
             print(f"round {i}    {v}")
+        print("committed  " + "\n           ".join(map(str, self.committed)))
         print(f"\ncommits ({len(commits.splitlines())}):\n{commits or '  (none)'}")
-        if dirty:
-            print(f"\nwarning: worktree has uncommitted changes:\n{dirty}")
+        if self.dirty:
+            print(f"\nwarning: implementer left uncommitted changes, so the worktree was kept:\n"
+                  f"  {self.worktree}\n{self.dirty}")
 
     def execute(self) -> None:
         self.preflight()
@@ -339,13 +364,13 @@ class Run:
             self.plan()
             self.critique_loop()
             self.implement()
+            self.finish()
         except PipelineError as exc:
             self.set_status(f"failed: {exc}")
             raise
         except KeyboardInterrupt:
             self.set_status("interrupted")
             raise
-        self.set_status("done")
         self.summary()
 
 
@@ -458,7 +483,11 @@ def file_notice(md: Path) -> str:
 
 def watch(run_id: str, poll: float = 1.0) -> None:
     worktree = find_worktree(run_id)
+    branch = f"auto-improve/{run_id}"
     if worktree is None:
+        if branch_exists(branch):
+            raise PipelineError(f"run {run_id} has finished and its worktree was removed; "
+                                f"results are on branch {branch}")
         raise PipelineError(f"no worktree found for run {run_id}")
     art = worktree / ".auto-improve"
     print(f"watching run {run_id} in {worktree} (Ctrl-C to stop watching; the run continues)")
@@ -466,32 +495,50 @@ def watch(run_id: str, poll: float = 1.0) -> None:
     partial: dict[Path, bytes] = {}
     mtimes: dict[Path, float] = {}
     while True:
-        status = run_status(art)  # read before draining, so nothing written after is missed
-        for log in sorted((art / "logs").glob("*.log")):
-            if log not in offsets:
-                offsets[log] = 0
-                print(step_header(log))
-            with log.open("rb") as fh:
-                fh.seek(offsets[log])
-                data = fh.read()
-            if data:
-                offsets[log] += len(data)
-                *lines, partial[log] = (partial.get(log, b"") + data).split(b"\n")
-                for line in lines:
-                    for out in format_event(line.decode(errors="replace")):
-                        print(out)
-        for md in sorted(art.glob("*.md")):
-            if "-round-" in md.name:  # snapshots duplicate critique-<id>.md
-                continue
-            mtime = md.stat().st_mtime
-            if mtimes.get(md) != mtime:
-                mtimes[md] = mtime
-                print(file_notice(md))
+        if not worktree.exists():  # a finished run removes its worktree
+            print(f"\n== run done; results are on branch {branch}")
+            return
+        try:
+            status = watch_once(art, offsets, partial, mtimes)
+        except FileNotFoundError:  # worktree removed mid-read; the check above reports it
+            continue
         if status not in ("", "running"):
             print(f"\n== run {status}")
             return
         sys.stdout.flush()
         time.sleep(poll)
+
+
+def watch_once(art: Path, offsets: dict[Path, int], partial: dict[Path, bytes],
+               mtimes: dict[Path, float]) -> str:
+    """Print anything new in the run's logs and files; return the status read beforehand."""
+    status = run_status(art)  # read before draining, so nothing written after is missed
+    for log in sorted((art / "logs").glob("*.log")):
+        if log not in offsets:
+            offsets[log] = 0
+            print(step_header(log))
+        with log.open("rb") as fh:
+            fh.seek(offsets[log])
+            data = fh.read()
+        if data:
+            offsets[log] += len(data)
+            *lines, partial[log] = (partial.get(log, b"") + data).split(b"\n")
+            for line in lines:
+                for out in format_event(line.decode(errors="replace")):
+                    print(out)
+    for md in sorted(art.glob("*.md")):
+        if "-round-" in md.name:  # snapshots duplicate critique-<id>.md
+            continue
+        mtime = md.stat().st_mtime
+        if mtimes.get(md) != mtime:
+            mtimes[md] = mtime
+            print(file_notice(md))
+    return status
+
+
+def branch_exists(branch: str) -> bool:
+    return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                          capture_output=True).returncode == 0
 
 
 def cleanup(run_id: str) -> None:
@@ -506,8 +553,7 @@ def cleanup(run_id: str) -> None:
         removed = True
     else:
         git("worktree", "prune")
-    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
-                      capture_output=True).returncode == 0:
+    if branch_exists(branch):
         git("branch", "-D", branch)
         print(f"deleted branch {branch}")
         removed = True
