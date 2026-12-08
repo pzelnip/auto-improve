@@ -15,11 +15,16 @@ Example:
     tools/auto_improve.py --plan claude:opus --critique opencode:openai/gpt-5 \\
         --implement claude:sonnet --rounds 2 \\
         --setup 'cp "$SOURCE_REPO/.env" .env && make setup'
+
+Each run prints a short run ID. From another terminal in the same repo:
+    tools/auto_improve.py --watch RUN_ID     # follow a run's progress live
+    tools/auto_improve.py --cleanup RUN_ID   # remove its worktree and branch
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -249,12 +254,18 @@ class Run:
             print(f"note: uncommitted changes here are not included; worktree is cut from {self.args.base}")
 
     def create_worktree(self) -> None:
+        print(f"run id     {self.run_id}   (watch: {sys.argv[0]} --watch {self.run_id})")
         print(f"worktree   {self.worktree}\nbranch     {self.branch} (from {self.args.base})")
         if self.args.dry_run:
             return
         self.git("worktree", "add", "-b", self.branch, str(self.worktree), self.args.base)
         self.logs.mkdir(parents=True)
         (self.art / ".gitignore").write_text("*\n")
+        self.set_status(f"running pid={os.getpid()}")
+
+    def set_status(self, status: str) -> None:
+        if not self.args.dry_run and self.art.is_dir():
+            (self.art / "status").write_text(status + "\n")
 
     def setup(self) -> None:
         if not self.args.setup:
@@ -323,11 +334,185 @@ class Run:
     def execute(self) -> None:
         self.preflight()
         self.create_worktree()
-        self.setup()
-        self.plan()
-        self.critique_loop()
-        self.implement()
+        try:
+            self.setup()
+            self.plan()
+            self.critique_loop()
+            self.implement()
+        except PipelineError as exc:
+            self.set_status(f"failed: {exc}")
+            raise
+        except KeyboardInterrupt:
+            self.set_status("interrupted")
+            raise
+        self.set_status("done")
         self.summary()
+
+
+# --- Watch & cleanup --------------------------------------------------------
+
+
+def git(*argv: str) -> str:
+    return subprocess.run(["git", *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def find_worktree(run_id: str) -> Path | None:
+    """Worktree checked out on auto-improve/<run_id>, if any."""
+    path = None
+    for line in git("worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = Path(line.removeprefix("worktree "))
+        elif line == f"branch refs/heads/auto-improve/{run_id}":
+            return path
+    return None
+
+
+def run_status(art: Path) -> str:
+    """'running', 'stale' (process gone without finishing), a final status, or ''."""
+    status_file = art / "status"
+    if not status_file.exists():
+        return ""
+    status = status_file.read_text().strip()
+    if status.startswith("running pid="):
+        try:
+            os.kill(int(status.removeprefix("running pid=")), 0)
+        except (ProcessLookupError, ValueError):
+            return "stale"
+        except PermissionError:
+            pass
+        return "running"
+    return status
+
+
+def clip(text: str, limit: int = 200) -> str:
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
+
+
+def brief(tool_input: object) -> str:
+    if isinstance(tool_input, dict):
+        for key in ("command", "file_path", "path", "pattern", "description", "url", "prompt"):
+            if tool_input.get(key):
+                return clip(str(tool_input[key]), 120)
+    return ""
+
+
+def format_event(line: str) -> list[str]:
+    """Readable lines for one log line (claude stream-json, opencode json, or plain text)."""
+    if not line.strip():
+        return []
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return [f"    {clip(line)}"]
+    if not isinstance(ev, dict):
+        return []
+    kind = ev.get("type")
+    # claude
+    if kind == "assistant":
+        indent = "      " if ev.get("parent_tool_use_id") else "  "  # subagent activity nested
+        out = []
+        for item in ev.get("message", {}).get("content", []):
+            if item.get("type") == "tool_use":
+                out.append(f"{indent}→ {item.get('name')} {brief(item.get('input'))}")
+            elif item.get("type") == "text" and item.get("text", "").strip():
+                out.append(f"{indent}{clip(item['text'])}")
+        return out
+    if kind == "result":
+        mins = ev.get("duration_ms", 0) / 60000
+        cost = ev.get("total_cost_usd")
+        tail = f"{mins:.1f}m" + (f", ${cost:.2f}" if cost is not None else "")
+        if ev.get("is_error"):
+            return [f"  ✗ {ev.get('subtype')} ({tail}): {clip(str(ev.get('result', '')))}"]
+        return [f"  ✓ finished ({tail})"]
+    # opencode
+    part = ev.get("part") or {}
+    if kind == "tool_use":
+        return [f"  → {part.get('tool')} {brief((part.get('state') or {}).get('input'))}"]
+    if kind == "text" and part.get("text", "").strip():
+        return [f"  {clip(part['text'])}"]
+    if kind == "error" or "error" in ev:
+        return [f"  ✗ {clip(json.dumps(ev.get('error', ev)))}"]
+    return []
+
+
+def step_header(log: Path) -> str:
+    cmd_file = log.with_suffix(".cmd")
+    harness = ""
+    if cmd_file.exists():
+        argv = shlex.split(cmd_file.read_text())
+        harness = Path(argv[0]).name
+        if "--model" in argv:
+            harness += f":{argv[argv.index('--model') + 1]}"
+    step, _, phase = log.stem.partition("-")
+    return f"\n[{step}] {phase} {harness}".rstrip()
+
+
+def file_notice(md: Path) -> str:
+    text = md.read_text(errors="replace")
+    notice = f"  ◆ {md.name} written ({len(text.splitlines())} lines) {md}"
+    if md.name.startswith("critique-"):
+        notice += f"\n  ◆ verdict: {parse_verdict(text) or 'none yet'}"
+    return notice
+
+
+def watch(run_id: str, poll: float = 1.0) -> None:
+    worktree = find_worktree(run_id)
+    if worktree is None:
+        raise PipelineError(f"no worktree found for run {run_id}")
+    art = worktree / ".auto-improve"
+    print(f"watching run {run_id} in {worktree} (Ctrl-C to stop watching; the run continues)")
+    offsets: dict[Path, int] = {}
+    partial: dict[Path, bytes] = {}
+    mtimes: dict[Path, float] = {}
+    while True:
+        status = run_status(art)  # read before draining, so nothing written after is missed
+        for log in sorted((art / "logs").glob("*.log")):
+            if log not in offsets:
+                offsets[log] = 0
+                print(step_header(log))
+            with log.open("rb") as fh:
+                fh.seek(offsets[log])
+                data = fh.read()
+            if data:
+                offsets[log] += len(data)
+                *lines, partial[log] = (partial.get(log, b"") + data).split(b"\n")
+                for line in lines:
+                    for out in format_event(line.decode(errors="replace")):
+                        print(out)
+        for md in sorted(art.glob("*.md")):
+            if "-round-" in md.name:  # snapshots duplicate critique-<id>.md
+                continue
+            mtime = md.stat().st_mtime
+            if mtimes.get(md) != mtime:
+                mtimes[md] = mtime
+                print(file_notice(md))
+        if status not in ("", "running"):
+            print(f"\n== run {status}")
+            return
+        sys.stdout.flush()
+        time.sleep(poll)
+
+
+def cleanup(run_id: str) -> None:
+    branch = f"auto-improve/{run_id}"
+    worktree = find_worktree(run_id)
+    if worktree and run_status(worktree / ".auto-improve") == "running":
+        raise PipelineError(f"run {run_id} is still running; stop it first")
+    removed = False
+    if worktree:
+        git("worktree", "remove", "--force", str(worktree))
+        print(f"removed worktree {worktree}")
+        removed = True
+    else:
+        git("worktree", "prune")
+    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                      capture_output=True).returncode == 0:
+        git("branch", "-D", branch)
+        print(f"deleted branch {branch}")
+        removed = True
+    if not removed:
+        raise PipelineError(f"nothing found for run {run_id}")
 
 
 def main() -> int:
@@ -336,9 +521,12 @@ def main() -> int:
     )
     for name in ("plan", "critique", "implement"):
         parser.add_argument(
-            f"--{name}", required=True, type=parse_spec, metavar="HARNESS[:MODEL]",
+            f"--{name}", type=parse_spec, metavar="HARNESS[:MODEL]",
             help=f"harness and model for the {name} phase ({'/'.join(TOOLS)}); model passed verbatim",
         )
+    other = parser.add_mutually_exclusive_group()
+    other.add_argument("--watch", metavar="RUN_ID", help="follow a run's progress from another terminal")
+    other.add_argument("--cleanup", metavar="RUN_ID", help="remove a run's worktree and branch")
     parser.add_argument("--rounds", type=int, default=2, help="max critique/revise cycles (default 2)")
     parser.add_argument("--base", default="main", help="branch to cut the worktree from (default main)")
     parser.add_argument("--setup", help="shell command run in the worktree first; $SOURCE_REPO is the original checkout")
@@ -349,19 +537,25 @@ def main() -> int:
         parser.error("--rounds must be at least 1")
 
     try:
-        repo = Path(
-            subprocess.run(
-                ["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True
-            ).stdout.strip()
-        )
+        repo = Path(git("rev-parse", "--show-toplevel"))
     except subprocess.CalledProcessError:
         parser.error("must be run inside a git repository")
 
     try:
-        Run(args, repo).execute()
+        if args.watch:
+            watch(args.watch)
+        elif args.cleanup:
+            cleanup(args.cleanup)
+        else:
+            missing = [f"--{n}" for n in ("plan", "critique", "implement") if not getattr(args, n)]
+            if missing:
+                parser.error(f"required: {', '.join(missing)}")
+            Run(args, repo).execute()
     except PipelineError as exc:
         print(f"\nerror: {exc}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        return 130
     return 0
 
 
