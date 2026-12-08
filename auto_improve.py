@@ -33,7 +33,10 @@ from pathlib import Path
 
 # --- Harnesses --------------------------------------------------------------
 # Adding a harness = one function returning an argv, plus an entry in TOOLS.
-# `first` is True on the first call in a session and False when resuming it.
+# `session` is None to start a new session, or an ID to resume. New sessions
+# get their ID from the harness itself: each harness must print JSON events
+# containing it (see SESSION_ID_RE), which also makes the logs stream live.
+# Don't invent IDs client-side: opencode's free service rejects them.
 
 CLAUDE_ALLOWED_TOOLS = ",".join(
     [
@@ -46,9 +49,10 @@ CLAUDE_ALLOWED_TOOLS = ",".join(
 )
 
 
-def claude_cmd(prompt: str, model: str | None, session: str, first: bool, yolo: bool) -> list[str]:
-    cmd = ["claude", "-p", prompt]
-    cmd += ["--session-id", session] if first else ["--resume", session]
+def claude_cmd(prompt: str, model: str | None, session: str | None, yolo: bool) -> list[str]:
+    cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
+    if session:
+        cmd += ["--resume", session]
     if model:
         cmd += ["--model", model]
     if yolo:
@@ -58,10 +62,10 @@ def claude_cmd(prompt: str, model: str | None, session: str, first: bool, yolo: 
     return cmd
 
 
-def opencode_cmd(prompt: str, model: str | None, session: str, first: bool, yolo: bool) -> list[str]:
-    # --session continues the session, or creates it if it doesn't exist.
-    # opencode rejects IDs that don't start with "ses".
-    cmd = ["opencode", "run", "--session", "ses_" + session.replace("-", "")]
+def opencode_cmd(prompt: str, model: str | None, session: str | None, yolo: bool) -> list[str]:
+    cmd = ["opencode", "run", "--format", "json"]
+    if session:
+        cmd += ["--session", session]
     if model:
         cmd += ["--model", model]
     if yolo:
@@ -71,6 +75,9 @@ def opencode_cmd(prompt: str, model: str | None, session: str, first: bool, yolo
 
 
 TOOLS = {"claude": claude_cmd, "opencode": opencode_cmd}
+
+# claude: "session_id": "...", opencode: "sessionID": "ses_..."
+SESSION_ID_RE = re.compile(r'"session_?id"\s*:\s*"([^"]+)"', re.IGNORECASE)
 
 
 # --- Prompts ----------------------------------------------------------------
@@ -179,8 +186,8 @@ class Run:
         self.plan_rel = self.art_rel / f"improvements-{self.run_id}.md"
         self.critique_rel = self.art_rel / f"critique-{self.run_id}.md"
         self.notes_rel = self.art_rel / f"implementation-notes-{self.run_id}.md"
-        self.planner_session = str(uuid.uuid4())
-        self.critic_session = str(uuid.uuid4())
+        # role -> harness-assigned session ID, filled in after each role's first call
+        self.sessions: dict[str, str] = {}
 
     # helpers
 
@@ -194,27 +201,38 @@ class Run:
             ["git", *argv], cwd=cwd or self.repo, check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def agent(self, phase: str, spec: Spec, template: str, session: str, first: bool) -> None:
+    def agent(self, phase: str, spec: Spec, template: str, role: str | None = None) -> None:
+        """Run one step. Steps sharing a `role` continue the same session."""
         self.step += 1
         prompt = self.fmt(template)
-        cmd = TOOLS[spec.harness](prompt, spec.model, session, first, self.args.yolo)
+        session = self.sessions.get(role) if role else None
+        if self.args.dry_run and role and role in self.sessions:
+            session = f"<{role} session>"
+        cmd = TOOLS[spec.harness](prompt, spec.model, session, self.args.yolo)
         label = f"[{self.step:02d}] {phase:<10} {spec}"
         if self.args.dry_run:
             shown = [f"<{phase} prompt>" if a is prompt else a for a in cmd]
             print(f"{label}\n     {shlex.join(shown)}")
+            if role:
+                self.sessions[role] = "dry-run"
             return
-        log = self.logs / f"{self.step:02d}-{phase}.log"
+        stem = self.logs / f"{self.step:02d}-{phase}"
+        log = stem.with_suffix(".log")
+        stem.with_suffix(".cmd").write_text(shlex.join(cmd) + "\n")
         print(f"{label} ... ", end="", flush=True)
         started = time.monotonic()
         with log.open("w") as fh:
-            fh.write(f"$ {shlex.join(cmd)}\n\n")
-            fh.flush()
             result = subprocess.run(
                 cmd, cwd=self.worktree, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT
             )
         print(f"{'done' if result.returncode == 0 else 'FAILED'} ({(time.monotonic() - started) / 60:.1f}m)")
         if result.returncode != 0:
             raise PipelineError(f"{phase} exited {result.returncode}; see {log}")
+        if role and role not in self.sessions:
+            match = SESSION_ID_RE.search(log.read_text())
+            if not match:
+                raise PipelineError(f"{phase}: no session ID found in {log}")
+            self.sessions[role] = match.group(1)
 
     # phases
 
@@ -254,7 +272,7 @@ class Run:
             raise PipelineError(f"setup exited {result.returncode}; see {log}")
 
     def plan(self) -> None:
-        self.agent("plan", self.args.plan, PLAN_PROMPT, self.planner_session, first=True)
+        self.agent("plan", self.args.plan, PLAN_PROMPT, role="planner")
         if not self.args.dry_run and not (self.worktree / self.plan_rel).is_file():
             raise PipelineError(f"planner did not write {self.plan_rel}")
 
@@ -265,7 +283,7 @@ class Run:
             self.agent(
                 f"critique-{rnd}", self.args.critique,
                 CRITIQUE_PROMPT if rnd == 1 else RECRITIQUE_PROMPT,
-                self.critic_session, first=rnd == 1,
+                role="critic",
             )
             if self.args.dry_run:
                 verdict = "REVISE"
@@ -282,10 +300,10 @@ class Run:
             self.verdicts.append(verdict)
             if verdict == "NO_MAJOR_ISSUES":
                 return
-            self.agent(f"revise-{rnd}", self.args.plan, REVISE_PROMPT, self.planner_session, first=False)
+            self.agent(f"revise-{rnd}", self.args.plan, REVISE_PROMPT, role="planner")
 
     def implement(self) -> None:
-        self.agent("implement", self.args.implement, IMPLEMENT_PROMPT, str(uuid.uuid4()), first=True)
+        self.agent("implement", self.args.implement, IMPLEMENT_PROMPT)
 
     def summary(self) -> None:
         if self.args.dry_run:
