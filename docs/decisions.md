@@ -59,6 +59,7 @@ These came up while the tool was designed. Don't propose them again without a ne
 | `--watch` showing only step start and finish | Activity lines plus file notices | Too little to follow a run. |
 | Naming the option `--plan-prompt` | `--focus` | `--plan-prompt` reads as if it replaces the prompt; the guidance is only added to it. |
 | `--focus` taking inline text only | Inline text or `@FILE` | Long guidance is awkward as a quoted shell string. |
+| Subagents committing in parallel, each in its own worktree, with the main agent cherry-picking their commits in order | Subagents may edit, but the main agent makes every commit | Works, but fragile. Parallel commits in one shared worktree tangle. |
 | Bare `$NAME` placeholders alongside `${NAME}` | `${NAME}` only | More explicit, and less likely to be expanded by accident. |
 
 ## Working conventions the owner uses
@@ -71,6 +72,9 @@ These came up while the tool was designed. Don't propose them again without a ne
 - `--resume <id>`: continue a failed run from the step that failed.
 - An extra review pass, e.g. running a code review over the branch and writing `review.md`.
 - Pushing the branch and opening a draft PR, using the plan as the description.
+- Fetching the base branch before cutting the worktree. The first sketch ran
+  `git fetch origin main`. The tool doesn't: it cuts from the local `--base` branch, which may be
+  behind the remote.
 - Running the implement step as a scheduled cloud agent, so it doesn't depend on the laptop staying
   awake. Planning is cheap enough to keep local.
 - Tightening what counts as a "major issue" in the critique prompts. In the first real run the critic

@@ -27,6 +27,11 @@ It returns the command to run. The pipeline runs it with the worktree as `cwd`, 
 5. **Pass `model` through unchanged** when it's not None. Never map or alias it.
 6. **Bypass the harness's permission prompts when `yolo` is true.**
 
+The worktree keeps your own checkout safe, but it isn't a sandbox. With `--yolo`, agents can run
+any command with your user's access to the whole machine. The safest way to use it is inside a
+container or VM. Without `--yolo`, runs can stall on blocked commands; check the logs for denials,
+and widen `CLAUDE_ALLOWED_TOOLS` if a needed command keeps being refused.
+
 That's all. There's deliberately no adapter class hierarchy or config-driven command templates.
 Adding a harness means writing one function and adding one `TOOLS` entry, plus a `format_event`
 branch if its JSON event shapes differ from the existing two.
