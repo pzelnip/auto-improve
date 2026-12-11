@@ -29,13 +29,16 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
 4. **`plan`:** the first planner call. If the plan file wasn't written, the run fails.
 5. **`critique_loop`,** for each round up to `--rounds`:
    - **Critic call:** the first round starts a new session; later rounds resume it.
-   - **Write check:** the run fails unless the critique file was written or updated, judged by its
-     modification time.
+   - **Write check:** the run fails unless the critique file was written or updated. "Updated" is
+     judged by `fingerprint` (modification time in nanoseconds, size and a SHA-1 of the contents),
+     so a rewrite within one coarse timestamp tick still counts, and a deleted file fails.
    - **Snapshot:** copy the critique to `critique-<id>-round-N.md`.
    - **Verdict:** read it with `parse_verdict`, which finds the last `VERDICT: REVISE|NO_MAJOR_ISSUES`
      (case-insensitive, ignoring markdown such as `**`). A missing verdict counts as REVISE.
    - **Next:** `NO_MAJOR_ISSUES` stops the loop. Otherwise a revise call resumes the planner
-     session.
+     session, and the run fails unless the plan file changed (same `fingerprint` check). The
+     revise prompt always asks for a "Rejected feedback" section, so an untouched plan means the
+     step failed.
 6. **`implement`:** a new session using the implement spec.
 7. **`finish`:**
    - Check that the worktree is still on `auto-improve/<id>`. If the implementer switched branch or
@@ -112,6 +115,6 @@ Neither of these needs a `Run`: they locate the run on disk.
 - Any other exception is a bug: `execute` records `failed: unexpected <Type>: <message>` in the
   status file, keeps the worktree, and re-raises so the traceback is still shown.
 - Each agent step must exit 0. Its output must also be checked, because a tool can exit 0 having
-  done nothing. opencode does this on some errors, which is why the critique's modification time
-  is checked.
+  done nothing. opencode does this on some errors, which is why the plan, critique and revised
+  plan are all checked.
 - argparse misuse goes through `parser.error` (exit 2). Ctrl-C returns 130.

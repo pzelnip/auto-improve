@@ -32,6 +32,7 @@ Each run prints a short run ID. From another terminal in the same repo:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -236,6 +237,15 @@ def parse_verdict(text: str) -> str | None:
     return matches[-1].upper() if matches else None
 
 
+def fingerprint(path: Path) -> tuple[int, int, bytes] | None:
+    """(mtime_ns, size, sha1) of a file, or None if it's missing. Content catches coarse mtimes."""
+    try:
+        stat = path.stat()
+        return stat.st_mtime_ns, stat.st_size, hashlib.sha1(path.read_bytes()).digest()
+    except FileNotFoundError:
+        return None
+
+
 @dataclass(frozen=True)
 class Spec:
     harness: str
@@ -379,8 +389,9 @@ class Run:
 
     def critique_loop(self) -> None:
         critique = self.worktree / self.critique_rel
+        plan = self.worktree / self.plan_rel
         for rnd in range(1, self.args.rounds + 1):
-            before = critique.stat().st_mtime if critique.exists() else None
+            before = fingerprint(critique)
             self.agent(
                 f"critique-{rnd}", self.args.critique,
                 CRITIQUE_PROMPT if rnd == 1 else RECRITIQUE_PROMPT,
@@ -390,7 +401,8 @@ class Run:
             if self.args.dry_run:
                 verdict = "REVISE"
             else:
-                if not critique.exists() or critique.stat().st_mtime == before:
+                after = fingerprint(critique)
+                if after is None or after == before:
                     raise PipelineError(f"critic did not write/update {self.critique_rel} in round {rnd}")
                 shutil.copy(critique, self.art / f"critique-{self.run_id}-round-{rnd}.md")
                 verdict = parse_verdict(critique.read_text())
@@ -402,7 +414,12 @@ class Run:
             self.verdicts.append(verdict)
             if verdict == "NO_MAJOR_ISSUES":
                 return
+            before = fingerprint(plan)
             self.agent(f"revise-{rnd}", self.args.plan, REVISE_PROMPT, role="planner")
+            if not self.args.dry_run:
+                after = fingerprint(plan)
+                if after is None or after == before:
+                    raise PipelineError(f"planner did not update {self.plan_rel} in revise round {rnd}")
 
     def implement(self) -> None:
         self.agent("implement", self.args.implement, IMPLEMENT_PROMPT)

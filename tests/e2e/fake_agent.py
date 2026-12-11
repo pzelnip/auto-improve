@@ -7,6 +7,7 @@ files, so tests can assert on exactly what each step was sent.
 
 Environment:
     FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step
+    FAKE_SKIP=plan|critique|revise|implement   exit 0 at that step without doing its work
     FAKE_LEAVE=staged                           after implementing, stage an uncommitted LEFTOVER file
     FAKE_LEAVE=switched|detached                after implementing, switch to branch `elsewhere` or detach HEAD
     FAKE_DELAY=SECONDS                          pause after each event (for --watch demos)
@@ -53,7 +54,9 @@ if os.environ.get("FAKE_FAIL") == step:
     emit(type="result", subtype="error_during_execution", is_error=True, result="fake failure")
     sys.exit(1)
 
-if step == "plan":
+if os.environ.get("FAKE_SKIP") == step:
+    pass
+elif step == "plan":
     artifact("improvements").write_text(f"## PLAN PROMPT\n{prompt}")
 elif step == "critique":
     critique = artifact("critique")

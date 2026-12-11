@@ -139,3 +139,21 @@ def test_unexpected_error_is_recorded_in_status(ai, cli, repo, monkeypatch):
     run_id = git("branch", "--list", "--format=%(refname:short)", "auto-improve/*").removeprefix(
         "auto-improve/")
     assert status(repo, run_id) == "failed: unexpected RuntimeError: boom\n"
+
+
+def test_revise_that_leaves_the_plan_unchanged_fails_the_run(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP", "revise")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert status(repo, run_id).startswith("failed: planner did not update")
+
+
+def test_critique_that_writes_nothing_fails_the_run(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP", "critique")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert "critic did not write/update" in out
