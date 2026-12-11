@@ -63,6 +63,16 @@ If any step raises `PipelineError` or the run is interrupted with Ctrl-C, the st
 `failed: <message>` or `interrupted`, and the worktree is kept. An unexpected exception records
 `failed: unexpected <Type>: <message>` and is re-raised.
 
+### Step timeout
+
+`--setup` and every agent step run through `Run.run_logged`, which starts the command in its own
+process group (`start_new_session=True`) with output to its log. With `--step-timeout MINUTES`, a
+step that runs longer has its whole process group killed (a harness may spawn children that would
+outlive killing just the direct child), and the run fails with `<phase> timed out after Nm`.
+Because the child is in its own session, Ctrl-C in the terminal no longer reaches it directly, so
+`run_logged` also kills the group on `KeyboardInterrupt` before re-raising. Without
+`--step-timeout` there is no limit.
+
 ## Sessions and roles
 
 `Run.agent(phase, spec, template, role=None, extra="")` runs one step. Steps with the same `role`

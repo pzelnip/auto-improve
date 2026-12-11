@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -255,3 +256,31 @@ def test_cleanup_unknown_run(cli):
 
     assert code == 1
     assert "nothing found" in out
+
+
+def test_step_timeout_kills_a_hung_step(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_DELAY", "5")
+    started = time.monotonic()
+
+    code, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                          "--step-timeout", "0.01")
+
+    assert code == 1
+    assert time.monotonic() - started < 4
+    assert status(repo, run_id).startswith("failed: plan timed out")
+
+
+def test_step_timeout_must_be_positive(cli):
+    with pytest.raises(SystemExit) as exc:
+        cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+            "--dry-run", "--step-timeout", "0")
+
+    assert exc.value.code == 2
+
+
+def test_step_timeout_rejects_negative(cli):
+    with pytest.raises(SystemExit) as exc:
+        cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+            "--step-timeout", "-1")
+
+    assert exc.value.code == 2

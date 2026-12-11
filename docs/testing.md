@@ -19,7 +19,7 @@ pytest is only needed for development; the script itself stays standard-library 
     commit, worktree removal, the write checks on each step, the implementer leaving staged files
     or another branch, the no-commits warning, clean git errors, `--watch` replaying a failed run
     or pointing at the branch of a finished one, and `--cleanup` (including refusing a running run
-    and unknown run IDs).
+    and unknown run IDs), and `--step-timeout` killing a hung step.
 - **`tests/conftest.py`:**
   - The `ai` fixture loads a **fresh copy** of `auto_improve.py` for each test, so monkeypatching
     `TOOLS` and similar stays isolated.
@@ -49,7 +49,8 @@ Environment variables control it:
 - `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after
   committing. `FAKE_LEAVE=switched` makes it switch to a new branch `elsewhere`, and
   `FAKE_LEAVE=detached` makes it detach HEAD.
-- `FAKE_DELAY=0.5` slows it down so `--watch` can be seen updating live.
+- `FAKE_DELAY=0.5` slows it down so `--watch` can be seen updating live (and, with a large value, lets
+  a test hit `--step-timeout`).
 
 If you change a prompt's wording, check that the fake agent's step detection still matches. It
 looks for "Examine this project", "Critique it", "Re-examine" and "Incorporate".

@@ -38,6 +38,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -268,6 +269,15 @@ class PipelineError(Exception):
     pass
 
 
+def kill_group(proc: subprocess.Popen) -> None:
+    """SIGKILL a child started with start_new_session=True, with everything it spawned."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+
+
 @dataclass
 class Run:
     args: argparse.Namespace
@@ -324,18 +334,32 @@ class Run:
         stem.with_suffix(".cmd").write_text(shlex.join(cmd) + "\n")
         print(f"{label} ... ", end="", flush=True)
         started = time.monotonic()
-        with log.open("w") as fh:
-            result = subprocess.run(
-                cmd, cwd=self.worktree, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT
-            )
-        print(f"{'done' if result.returncode == 0 else 'FAILED'} ({(time.monotonic() - started) / 60:.1f}m)")
-        if result.returncode != 0:
-            raise PipelineError(f"{phase} exited {result.returncode}; see {log}")
+        returncode = self.run_logged(phase, cmd, log)
+        print(f"{'done' if returncode == 0 else 'FAILED'} ({(time.monotonic() - started) / 60:.1f}m)")
+        if returncode != 0:
+            raise PipelineError(f"{phase} exited {returncode}; see {log}")
         if role and role not in self.sessions:
             match = SESSION_ID_RE.search(log.read_text())
             if not match:
                 raise PipelineError(f"{phase}: no session ID found in {log}")
             self.sessions[role] = match.group(1)
+
+    def run_logged(self, phase: str, cmd: list[str] | str, log: Path, **kwargs: object) -> int:
+        """Run cmd in the worktree with output to log, within --step-timeout; return its exit code."""
+        minutes = self.args.step_timeout
+        with log.open("w") as fh:
+            # Own process group, so a timeout or Ctrl-C can kill the harness's children too:
+            # killing only the direct child could leave them running.
+            proc = subprocess.Popen(cmd, cwd=self.worktree, stdin=subprocess.DEVNULL, stdout=fh,
+                                    stderr=subprocess.STDOUT, start_new_session=True, **kwargs)
+            try:
+                return proc.wait(timeout=minutes * 60 if minutes else None)
+            except subprocess.TimeoutExpired:
+                kill_group(proc)
+                raise PipelineError(f"{phase} timed out after {minutes:g}m; see {log}")
+            except KeyboardInterrupt:  # Ctrl-C no longer reaches the new session by itself
+                kill_group(proc)
+                raise
 
     # phases
 
@@ -374,13 +398,10 @@ class Run:
         if self.args.dry_run:
             return
         log = self.logs / "00-setup.log"
-        with log.open("w") as fh:
-            result = subprocess.run(
-                self.args.setup, shell=True, cwd=self.worktree, stdin=subprocess.DEVNULL,
-                stdout=fh, stderr=subprocess.STDOUT, env={**os.environ, "SOURCE_REPO": str(self.repo)},
-            )
-        if result.returncode != 0:
-            raise PipelineError(f"setup exited {result.returncode}; see {log}")
+        returncode = self.run_logged("setup", self.args.setup, log, shell=True,
+                                     env={**os.environ, "SOURCE_REPO": str(self.repo)})
+        if returncode != 0:
+            raise PipelineError(f"setup exited {returncode}; see {log}")
 
     def plan(self) -> None:
         self.agent("plan", self.args.plan, PLAN_PROMPT, role="planner", extra=self.focus_block(FOCUS_PLAN))
@@ -722,6 +743,8 @@ def main() -> int:
     other.add_argument("--watch", metavar="RUN_ID", help="follow a run's progress from another terminal")
     other.add_argument("--cleanup", metavar="RUN_ID", help="remove a run's worktree and branch")
     parser.add_argument("--rounds", type=int, default=2, help="max critique/revise cycles (default 2)")
+    parser.add_argument("--step-timeout", type=float, metavar="MINUTES",
+                        help="fail the run if --setup or any agent step takes longer (default: no limit)")
     parser.add_argument("--base", default="main", help="branch to cut the worktree from (default main)")
     parser.add_argument(
         "--focus", metavar="TEXT|@FILE",
@@ -736,6 +759,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
+    if args.step_timeout is not None and args.step_timeout <= 0:
+        parser.error("--step-timeout must be greater than 0")
 
     try:
         repo = Path(git("rev-parse", "--show-toplevel"))
