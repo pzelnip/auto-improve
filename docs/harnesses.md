@@ -3,6 +3,10 @@
 A *harness* is a terminal coding agent the pipeline can drive headlessly. The supported ones are
 `claude` (Claude Code) and `opencode`.
 
+The installed versions when these docs were written (December 2026) were Claude Code 2.1.345
+and opencode v2.5.0. If event parsing or `--watch` output
+breaks after an upgrade, compare a fresh capture of each tool's JSON output with the shapes below.
+
 ## The contract
 
 Each harness is one function in `TOOLS`:

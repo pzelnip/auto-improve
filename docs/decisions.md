@@ -45,6 +45,22 @@ else: kick it off, come back about an hour later, and find a branch.
 | `${PROJECT_ROOT}` is the worktree, not the original checkout | It's where the agents actually work. |
 | `--setup CMD` with `$SOURCE_REPO` | Keeps per-project bootstrap (copying `.env`, building a venv) out of the tool. |
 
+## Alternatives considered and rejected
+
+These came up while the tool was designed. Don't propose them again without a new reason.
+
+| Rejected | Chosen instead | Why |
+|---|---|---|
+| A bash script (the first sketch) | Python uv script | Bash gets awkward as options grow; Python is easier to test. |
+| A config file (`~/.config/auto-improve/config.toml`) plus flag overrides | Flags only | Owner's choice. |
+| A pluggable adapter system for harnesses | One `*_cmd` function per harness | Owner: "way too premature" with two harnesses that are both `<tool> -p prompt`-style calls. |
+| Copying run files to `.git/auto-improve/<id>/` so they survive worktree removal | Commit the plan and critique to the run's branch | Owner wanted the results on the branch itself. |
+| `--watch` printing whole plan and critique files as they change | Activity lines plus a notice when a file is written | Plans run to roughly 250–500 lines. |
+| `--watch` showing only step start and finish | Activity lines plus file notices | Too little to follow a run. |
+| Naming the option `--plan-prompt` | `--focus` | `--plan-prompt` reads as if it replaces the prompt; the guidance is only added to it. |
+| `--focus` taking inline text only | Inline text or `@FILE` | Long guidance is awkward as a quoted shell string. |
+| Bare `$NAME` placeholders alongside `${NAME}` | `${NAME}` only | More explicit, and less likely to be expanded by accident. |
+
 ## Working conventions the owner uses
 
 - Each change is a separate, isolated commit with a clear message.
@@ -55,3 +71,10 @@ else: kick it off, come back about an hour later, and find a branch.
 - `--resume <id>`: continue a failed run from the step that failed.
 - An extra review pass, e.g. running a code review over the branch and writing `review.md`.
 - Pushing the branch and opening a draft PR, using the plan as the description.
+- Running the implement step as a scheduled cloud agent, so it doesn't depend on the laptop staying
+  awake. Planning is cheap enough to keep local.
+- Tightening what counts as a "major issue" in the critique prompts. In the first real run the critic
+  returned `REVISE` in both rounds, so the loop never stopped early (see [testing.md](testing.md)).
+- Dropping the run ID from file names inside `.auto-improve/<id>/` (e.g. `improvements.md` rather
+  than `improvements-<id>.md`). It's redundant now that the folder carries the ID, but it keeps
+  copied files distinguishable. Offered to the owner; not decided.

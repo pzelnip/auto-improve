@@ -64,6 +64,39 @@ code, check session handling with two direct calls: start a session, read its ID
 output, resume with that ID, and ask about something from the first call. See
 [harnesses.md](harnesses.md).
 
+## Real runs so far
+
+The tool was built inside another, private project and tried there with:
+
+```bash
+--yolo --rounds 2 --plan claude:claude-opus-5-5 --critique opencode:opencode/big-pickle \
+  --implement claude:claude-opus-5-5
+```
+
+- **First run: failed at `critique-1` after 0.0m.** The plan step took 1.5m and wrote 259 lines.
+  The critic failed with "Free usage limit reached" because the script had made up a session ID
+  (see [harnesses.md](harnesses.md)).
+- **Second run: succeeded, about 19 minutes in total.**
+
+  | Step | Time |
+  |---|---|
+  | plan | 2.0m |
+  | critique-1 | 5.9m |
+  | revise-1 | 1.5m |
+  | critique-2 | 3.8m |
+  | revise-2 | 0.6m |
+  | implement | 5.5m |
+
+  - The final plan had 7 numbered sections, a "Rejected feedback" section, and 495 lines.
+  - The implementer made 7 commits, one per section.
+  - The critic returned `REVISE` in both rounds, so the loop never stopped early.
+  - This run predates committing the plan and critique to the branch. The worktree was then removed
+    by hand, so the files had to be recovered from transcripts (below). That incident is why runs
+    now commit those files and remove the worktree themselves.
+
+Not yet exercised against real models (only against the fake agent): `--focus`, the final
+plan-and-critique commit, automatic worktree removal, and `--cleanup`.
+
 ## Recovering a lost plan or critique
 
 If the files have gone, for example because a worktree was removed by hand before the plan was

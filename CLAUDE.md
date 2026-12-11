@@ -15,8 +15,7 @@ critique. See [README.md](README.md) for usage.
 auto_improve.py          # the whole tool: single-file uv script, stdlib only, Python 3.12+
 tests/
   conftest.py            # fixtures: fresh module per test, throwaway git repo, in-process CLI
-  test_units.py          # pure functions
-  test_pipeline.py       # end-to-end runs against the fake agent
+  test_units.py          # pure functionsv  test_pipeline.py       # end-to-end runs against the fake agent
   e2e/fake_agent.py      # stand-in harness: prints stream-json, writes the prompts it got
 docs/
   architecture.md        # how a run works, sessions, file layout, watch/cleanup
