@@ -36,7 +36,8 @@ pytest is only needed for development; the script itself stays standard-library 
 
 Environment variables control it:
 
-- `FAKE_FAIL=plan|critique|revise|implement` makes it exit 1 at that step.
+- `FAKE_FAIL=plan|critique|revise|implement` makes it exit 1 at that step. Before exiting it prints
+  a JSON error event, then `Error: fake failure` as plain text with no trailing newline.
 - `FAKE_SKIP=plan|critique|revise|implement` makes it exit 0 at that step, with its usual events,
   but without doing the step's work. This simulates opencode's silent failures.
 - `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after

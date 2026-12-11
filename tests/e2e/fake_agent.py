@@ -6,7 +6,8 @@ pipeline prompt asks. It records the prompt it received in the plan/critique
 files, so tests can assert on exactly what each step was sent.
 
 Environment:
-    FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step
+    FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step, after printing a plain-text
+                                                `Error: fake failure` with no trailing newline
     FAKE_SKIP=plan|critique|revise|implement   exit 0 at that step without doing its work
     FAKE_LEAVE=staged                           after implementing, stage an uncommitted LEFTOVER file
     FAKE_LEAVE=switched|detached                after implementing, switch to branch `elsewhere` or detach HEAD
@@ -52,6 +53,7 @@ emit(type="assistant", message={"content": [
 
 if os.environ.get("FAKE_FAIL") == step:
     emit(type="result", subtype="error_during_execution", is_error=True, result="fake failure")
+    print("Error: fake failure", end="", flush=True)
     sys.exit(1)
 
 if os.environ.get("FAKE_SKIP") == step:

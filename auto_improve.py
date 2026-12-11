@@ -632,6 +632,7 @@ def watch(run_id: str, poll: float = 1.0) -> None:
     mtimes: dict[Path, float] = {}
     while True:
         if not worktree.exists():  # a finished run removes its worktree
+            flush_partials(partial)
             print(f"\n== run done; results are on branch {branch}")
             return
         try:
@@ -639,10 +640,20 @@ def watch(run_id: str, poll: float = 1.0) -> None:
         except FileNotFoundError:  # worktree removed mid-read; the check above reports it
             continue
         if status not in ("", "running"):
+            flush_partials(partial)
             print(f"\n== run {status}")
             return
         sys.stdout.flush()
         time.sleep(poll)
+
+
+def flush_partials(partial: dict[Path, bytes]) -> None:
+    """Print each log's last line when it had no trailing newline (e.g. a plain-text error)."""
+    for log, data in partial.items():
+        if data:
+            for out in format_event(data.decode(errors="replace")):
+                print(out)
+    partial.clear()
 
 
 def watch_once(art: Path, offsets: dict[Path, int], partial: dict[Path, bytes],

@@ -66,6 +66,7 @@ def test_failed_run_keeps_worktree_and_watch_replays_it(ai, cli, repo, monkeypat
     assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
     assert "→ Read README.md" in watched
     assert "== run failed: implement exited 1" in watched
+    assert "    Error: fake failure" in watched
 
 
 def test_cleanup_removes_worktree_and_branch(cli, repo, monkeypatch):

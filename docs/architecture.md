@@ -104,7 +104,9 @@ Neither of these needs a `Run`: they locate the run on disk.
     opencode's `--format json` output and plain text.
   - It prints a notice when a `*.md` file's modification time changes. Round snapshots are skipped.
   - It exits on a final status, or when the worktree disappears because a successful run removed
-    it.
+    it. Before exiting it prints any last line still held back for lack of a trailing newline
+    (`flush_partials`), since a failure's most useful line, such as opencode's plain-text
+    `Error: ...`, often ends that way.
   - It reads the status *before* draining the logs, so the last lines aren't missed.
 - **`cleanup`:** refuses while the status is `running`. Otherwise it runs
   `git worktree remove --force` (or `git worktree prune` if the worktree is already gone), then
