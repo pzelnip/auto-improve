@@ -37,6 +37,8 @@ pytest is only needed for development; the script itself stays standard-library 
 Environment variables control it:
 
 - `FAKE_FAIL=plan|critique|revise|implement` makes it exit 1 at that step.
+- `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after
+  committing.
 - `FAKE_DELAY=0.5` slows it down so `--watch` can be seen updating live.
 
 If you change a prompt's wording, check that the fake agent's step detection still matches. It

@@ -72,3 +72,15 @@ def test_cleanup_removes_worktree_and_branch(cli, repo, monkeypatch):
     assert code == 0
     assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
     assert git("branch", "--list", f"auto-improve/{run_id}") == ""
+
+
+def test_staged_leftovers_are_not_swept_into_the_plan_commit(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_LEAVE", "staged")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    files = git("show", "--name-only", "--format=", f"auto-improve/{run_id}").splitlines()
+    assert code == 0
+    assert files and all(f.startswith(f".auto-improve/{run_id}/") for f in files)
+    assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
+    assert "implementer left uncommitted changes" in out

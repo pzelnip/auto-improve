@@ -425,7 +425,8 @@ class Run:
             message = f"Add auto-improve plan and critique (run {self.run_id})"
             if self.focus:
                 message += f"\n\nFocus:\n{self.focus}"
-            self.git("commit", "-q", "-m", message, cwd=self.worktree)
+            # pathspec: commit only these files, never anything the implementer left staged
+            self.git("commit", "-q", "-m", message, "--", *map(str, self.committed), cwd=self.worktree)
             self.dirty = self.git("status", "--porcelain", cwd=self.worktree)
             self.set_status("done")  # before removal, so --watch sees it
             if not self.dirty:

@@ -40,7 +40,9 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
 7. **`finish`:**
    - Commit the plan, the final critique and the implementation notes (if the file exists) with
      `git add -f`, because they're in an ignored folder. The message is "Add auto-improve plan and
-     critique (run <id>)", plus a `Focus:` body if `--focus` was given.
+     critique (run <id>)", plus a `Focus:` body if `--focus` was given. The commit names those
+     files as a pathspec, so anything else the implementer left staged stays out of it and keeps the
+     worktree dirty.
    - Set the status to `done`. This happens before removal, so `--watch` sees it.
    - If `git status --porcelain` is clean, remove the worktree. If the implementer left
      uncommitted changes, keep it.
