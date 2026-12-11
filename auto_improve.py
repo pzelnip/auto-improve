@@ -19,6 +19,9 @@ Example:
         --implement claude:sonnet --rounds 2 \\
         --setup 'cp "$SOURCE_REPO/.env" .env && make setup'
 
+Steer a run toward one area with --focus (inline text, or @FILE):
+    tools/auto_improve.py ... --focus 'Improve readability; ignore ${PROJECT_ROOT}/tests'
+
 Each run prints a short run ID. From another terminal in the same repo:
     tools/auto_improve.py --watch RUN_ID     # follow a run's progress live
     tools/auto_improve.py --cleanup RUN_ID   # remove its worktree and branch
@@ -36,6 +39,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -143,6 +147,81 @@ Implement it.
 - Leave the working tree clean when you finish.
 """
 
+# Appended (when --focus is given) to the plan prompt and the first critique
+# prompt. Later revise/re-critique calls resume sessions that already have it.
+FOCUS_PLAN = """\
+The user has given the following guidance for this plan. Use it to direct
+and scope which improvements you identify:
+
+<guidance>
+{guidance}
+</guidance>
+"""
+
+FOCUS_CRITIQUE = """\
+The plan's author was given the following guidance by the user. Judge the
+plan against it: flag where the plan drifts away from it or misses what it
+asks for, and don't mark the plan down for leaving out areas the guidance
+excludes:
+
+<guidance>
+{guidance}
+</guidance>
+"""
+
+
+# --- Focus guidance ---------------------------------------------------------
+# Placeholders usable in --focus guidance, written ${NAME}. Adding one is one
+# entry here: expansion, validation and --help all read from this table.
+
+PLACEHOLDERS: dict[str, tuple[str, Callable[[Run], str]]] = {
+    "PROJECT_ROOT": ("root of the run's worktree (where the agents work)", lambda r: str(r.worktree)),
+    "RUN_ID": ("this run's ID", lambda r: r.run_id),
+    "BRANCH": ("this run's branch, auto-improve/<run id>", lambda r: r.branch),
+    "BASE": ("branch the run starts from (--base, default main)", lambda r: r.args.base),
+}
+
+PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+GUIDANCE_TAGS = ("<guidance>", "</guidance>")
+
+
+def read_focus(value: str) -> str:
+    """Guidance text from --focus: inline text, or @path to read it from a file."""
+    if value.startswith("@"):
+        path = Path(value[1:]).expanduser()
+        try:
+            text = path.read_text()
+        except OSError as exc:
+            raise PipelineError(f"--focus: can't read {path}: {exc.strerror}")
+    else:
+        text = value
+    text = text.strip()
+    if not text:
+        raise PipelineError("--focus: guidance is empty")
+    for tag in GUIDANCE_TAGS:
+        if tag in text:
+            raise PipelineError(f"--focus: guidance may not contain {tag}")
+    return text
+
+
+def expand_placeholders(text: str, run: Run) -> str:
+    unknown = sorted({name for name in PLACEHOLDER_RE.findall(text) if name not in PLACEHOLDERS})
+    if unknown:
+        raise PipelineError(
+            f"--focus: unknown placeholder {', '.join('${' + n + '}' for n in unknown)}; "
+            f"valid: {', '.join('${' + n + '}' for n in PLACEHOLDERS)}"
+        )
+    return PLACEHOLDER_RE.sub(lambda m: PLACEHOLDERS[m.group(1)][1](run), text)
+
+
+def placeholder_help() -> str:
+    names = {name: "${" + name + "}" for name in PLACEHOLDERS}
+    width = max(map(len, names.values()))
+    lines = ["placeholders for --focus (only the ${NAME} form is expanded):"]
+    lines += [f"  {names[n]:<{width}}  {desc}" for n, (desc, _) in PLACEHOLDERS.items()]
+    lines.append("\nQuote inline guidance with single quotes so your shell leaves ${...} alone.")
+    return "\n".join(lines)
+
 
 # --- Pipeline ---------------------------------------------------------------
 
@@ -196,23 +275,29 @@ class Run:
         self.notes_rel = self.art_rel / f"implementation-notes-{self.run_id}.md"
         # role -> harness-assigned session ID, filled in after each role's first call
         self.sessions: dict[str, str] = {}
+        self.focus = expand_placeholders(read_focus(self.args.focus), self) if self.args.focus else None
 
     # helpers
 
-    def fmt(self, template: str) -> str:
-        return PREAMBLE.format(branch=self.branch) + "\n" + template.format(
+    def fmt(self, template: str, extra: str = "") -> str:
+        prompt = PREAMBLE.format(branch=self.branch) + "\n" + template.format(
             plan=self.plan_rel, critique=self.critique_rel, notes=self.notes_rel
         )
+        return prompt + "\n" + extra if extra else prompt
+
+    def focus_block(self, template: str) -> str:
+        return template.format(guidance=self.focus) if self.focus else ""
 
     def git(self, *argv: str, cwd: Path | None = None) -> str:
         return subprocess.run(
             ["git", *argv], cwd=cwd or self.repo, check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def agent(self, phase: str, spec: Spec, template: str, role: str | None = None) -> None:
+    def agent(self, phase: str, spec: Spec, template: str, role: str | None = None,
+              extra: str = "") -> None:
         """Run one step. Steps sharing a `role` continue the same session."""
         self.step += 1
-        prompt = self.fmt(template)
+        prompt = self.fmt(template, extra)
         session = self.sessions.get(role) if role else None
         if self.args.dry_run and role and role in self.sessions:
             session = f"<{role} session>"
@@ -259,6 +344,8 @@ class Run:
     def create_worktree(self) -> None:
         print(f"run id     {self.run_id}   (watch: {sys.argv[0]} --watch {self.run_id})")
         print(f"worktree   {self.worktree}\nbranch     {self.branch} (from {self.args.base})")
+        if self.focus:
+            print(f"focus      {clip(self.focus, 100)}")
         if self.args.dry_run:
             return
         self.git("worktree", "add", "-b", self.branch, str(self.worktree), self.args.base)
@@ -286,7 +373,7 @@ class Run:
             raise PipelineError(f"setup exited {result.returncode}; see {log}")
 
     def plan(self) -> None:
-        self.agent("plan", self.args.plan, PLAN_PROMPT, role="planner")
+        self.agent("plan", self.args.plan, PLAN_PROMPT, role="planner", extra=self.focus_block(FOCUS_PLAN))
         if not self.args.dry_run and not (self.worktree / self.plan_rel).is_file():
             raise PipelineError(f"planner did not write {self.plan_rel}")
 
@@ -298,6 +385,7 @@ class Run:
                 f"critique-{rnd}", self.args.critique,
                 CRITIQUE_PROMPT if rnd == 1 else RECRITIQUE_PROMPT,
                 role="critic",
+                extra=self.focus_block(FOCUS_CRITIQUE) if rnd == 1 else "",
             )
             if self.args.dry_run:
                 verdict = "REVISE"
@@ -332,8 +420,10 @@ class Run:
         try:
             # -f: .auto-improve/ ignores itself (subfolders included) so the implementer can't commit it by accident
             self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
-            self.git("commit", "-q", "-m", f"Add auto-improve plan and critique (run {self.run_id})",
-                     cwd=self.worktree)
+            message = f"Add auto-improve plan and critique (run {self.run_id})"
+            if self.focus:
+                message += f"\n\nFocus:\n{self.focus}"
+            self.git("commit", "-q", "-m", message, cwd=self.worktree)
             self.dirty = self.git("status", "--porcelain", cwd=self.worktree)
             self.set_status("done")  # before removal, so --watch sees it
             if not self.dirty:
@@ -348,6 +438,8 @@ class Run:
         commits = self.git("log", "--oneline", f"{self.args.base}..{self.branch}")
         print("\n=== auto-improve finished ===")
         print(f"branch     {self.branch}   (git switch {self.branch})")
+        if self.focus:
+            print(f"focus      {clip(self.focus, 100)}")
         for i, v in enumerate(self.verdicts, 1):
             print(f"round {i}    {v}")
         print("committed  " + "\n           ".join(map(str, self.committed)))
@@ -563,7 +655,8 @@ def cleanup(run_id: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        description=__doc__, epilog=placeholder_help(),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     for name in ("plan", "critique", "implement"):
         parser.add_argument(
@@ -575,6 +668,13 @@ def main() -> int:
     other.add_argument("--cleanup", metavar="RUN_ID", help="remove a run's worktree and branch")
     parser.add_argument("--rounds", type=int, default=2, help="max critique/revise cycles (default 2)")
     parser.add_argument("--base", default="main", help="branch to cut the worktree from (default main)")
+    parser.add_argument(
+        "--focus", metavar="TEXT|@FILE",
+        help="steer the plan: guidance added to the plan and first critique prompts (it doesn't "
+             "replace them). Give the text inline, or @FILE to read it from a file. May use the "
+             "${NAME} placeholders listed below; relative paths such as tests/ are relative to "
+             "the project root. May not contain <guidance> or </guidance>.",
+    )
     parser.add_argument("--setup", help="shell command run in the worktree first; $SOURCE_REPO is the original checkout")
     parser.add_argument("--yolo", action="store_true", help="bypass all harness permission checks")
     parser.add_argument("--dry-run", action="store_true", help="print the commands without running anything")
