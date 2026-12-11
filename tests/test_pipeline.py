@@ -1,0 +1,74 @@
+"""End-to-end runs of the real pipeline against tests/e2e/fake_agent.py."""
+
+from conftest import git
+
+
+def committed(run_id, name):
+    return git("show", f"auto-improve/{run_id}:.auto-improve/{run_id}/{name}-{run_id}.md")
+
+
+def test_successful_run_leaves_only_a_branch(cli, repo):
+    code, out, run_id = cli("--plan", "claude", "--critique", "opencode", "--implement", "claude")
+
+    assert code == 0
+    assert git("log", "--format=%s", f"main..auto-improve/{run_id}").splitlines() == [
+        f"Add auto-improve plan and critique (run {run_id})",
+        "Add NOTES",
+    ]
+    assert len(git("worktree", "list").splitlines()) == 1
+    assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
+
+
+def test_critique_loop_stops_on_no_major_issues(cli):
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                            "--rounds", "5")
+
+    assert code == 0
+    assert "round 1    REVISE" in out
+    assert "round 2    NO_MAJOR_ISSUES" in out
+    assert "round 3" not in out
+
+
+def test_plan_and_critique_prompts_without_focus_have_no_guidance(cli):
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert "<guidance>" not in committed(run_id, "improvements")
+    assert "<guidance>" not in committed(run_id, "critique")
+
+
+def test_focus_reaches_planner_and_first_critique_only(cli):
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                            "--focus", "only look at ${BRANCH}")
+
+    plan = committed(run_id, "improvements")
+    critique = committed(run_id, "critique")
+    assert plan.count("<guidance>") == 1
+    assert plan.index("<guidance>") < plan.index("## REVISE PROMPT")
+    assert critique.count("<guidance>") == 1
+    assert f"only look at auto-improve/{run_id}" in plan
+    assert git("log", "-1", "--format=%b", f"auto-improve/{run_id}") == \
+        f"Focus:\nonly look at auto-improve/{run_id}"
+
+
+def test_failed_run_keeps_worktree_and_watch_replays_it(ai, cli, repo, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_FAIL", "implement")
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    ai.watch(run_id, poll=0)
+
+    watched = capsys.readouterr().out
+    assert code == 1
+    assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
+    assert "→ Read README.md" in watched
+    assert "== run failed: implement exited 1" in watched
+
+
+def test_cleanup_removes_worktree_and_branch(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+    _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    code, out, _ = cli("--cleanup", run_id)
+
+    assert code == 0
+    assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
+    assert git("branch", "--list", f"auto-improve/{run_id}") == ""

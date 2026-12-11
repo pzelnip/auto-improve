@@ -14,17 +14,19 @@ final critique are committed there as a last commit and the worktree is
 removed, leaving just the branch. A failed run keeps its worktree for
 inspection (remove it with --cleanup).
 
+Run it from inside the git repository you want to improve.
+
 Example:
-    tools/auto_improve.py --plan claude:opus --critique opencode:openai/gpt-5 \\
+    auto-improve --plan claude:opus --critique opencode:openai/gpt-5 \\
         --implement claude:sonnet --rounds 2 \\
         --setup 'cp "$SOURCE_REPO/.env" .env && make setup'
 
 Steer a run toward one area with --focus (inline text, or @FILE):
-    tools/auto_improve.py ... --focus 'Improve readability; ignore ${PROJECT_ROOT}/tests'
+    auto-improve ... --focus 'Improve readability; ignore ${PROJECT_ROOT}/tests'
 
 Each run prints a short run ID. From another terminal in the same repo:
-    tools/auto_improve.py --watch RUN_ID     # follow a run's progress live
-    tools/auto_improve.py --cleanup RUN_ID   # remove its worktree and branch
+    auto-improve --watch RUN_ID     # follow a run's progress live
+    auto-improve --cleanup RUN_ID   # remove its worktree and branch
 """
 
 from __future__ import annotations

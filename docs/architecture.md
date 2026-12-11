@@ -1,0 +1,106 @@
+# Architecture
+
+Everything lives in one file, `auto_improve.py`. It's a single-file
+[uv script](https://docs.astral.sh/uv/guides/scripts/) with an inline `# /// script` header, uses
+only the standard library, and needs Python 3.12 or newer. Its sections, in order:
+
+| Section | What's in it |
+|---|---|
+| Harnesses | `claude_cmd`, `opencode_cmd`, `TOOLS`, `SESSION_ID_RE`, `CLAUDE_ALLOWED_TOOLS`. See [harnesses.md](harnesses.md). |
+| Prompts | `PREAMBLE`, `PLAN_PROMPT`, `CRITIQUE_PROMPT`, `RECRITIQUE_PROMPT`, `REVISE_PROMPT`, `IMPLEMENT_PROMPT`, `FOCUS_PLAN`, `FOCUS_CRITIQUE`. See [prompts.md](prompts.md). |
+| Focus guidance | `PLACEHOLDERS` registry, `read_focus`, `expand_placeholders`, `placeholder_help`. |
+| Pipeline | `parse_verdict`, `Spec` / `parse_spec`, `PipelineError`, and the `Run` class, which does one pipeline run. |
+| Watch & cleanup | `find_worktree`, `run_status`, `format_event`, `watch` / `watch_once`, `cleanup`. |
+| `main()` | argparse, then dispatches to `watch`, `cleanup` or `Run(...).execute()`. |
+
+## A run, step by step (`Run.execute`)
+
+1. **`preflight`:** check that each harness binary is on `PATH` and that `--base` is a commit.
+   If your checkout has uncommitted changes, print a note that they won't be included.
+2. **`create_worktree`:**
+   - Print the run ID.
+   - Run `git worktree add -b auto-improve/<id> <parent>/<repo>-auto-improve-<id> <base>`. The
+     worktree is a sibling of your checkout.
+   - Create `.auto-improve/<id>/logs/`.
+   - Write `.auto-improve/.gitignore`, containing `*`, so all working files are ignored.
+   - Write the status file.
+3. **`setup`:** run `--setup` in the worktree with `SOURCE_REPO` set to the original checkout.
+   Its output goes to `logs/00-setup.log`.
+4. **`plan`:** the first planner call. If the plan file wasn't written, the run fails.
+5. **`critique_loop`,** for each round up to `--rounds`:
+   - **Critic call:** the first round starts a new session; later rounds resume it.
+   - **Write check:** the run fails unless the critique file was written or updated, judged by its
+     modification time.
+   - **Snapshot:** copy the critique to `critique-<id>-round-N.md`.
+   - **Verdict:** read it with `parse_verdict`, which finds the last `VERDICT: REVISE|NO_MAJOR_ISSUES`
+     (case-insensitive, ignoring markdown such as `**`). A missing verdict counts as REVISE.
+   - **Next:** `NO_MAJOR_ISSUES` stops the loop. Otherwise a revise call resumes the planner
+     session.
+6. **`implement`:** a new session using the implement spec.
+7. **`finish`:**
+   - Commit the plan, the final critique and the implementation notes (if the file exists) with
+     `git add -f`, because they're in an ignored folder. The message is "Add auto-improve plan and
+     critique (run <id>)", plus a `Focus:` body if `--focus` was given.
+   - Set the status to `done`. This happens before removal, so `--watch` sees it.
+   - If `git status --porcelain` is clean, remove the worktree. If the implementer left
+     uncommitted changes, keep it.
+8. **`summary`:** print the branch, focus, the verdict for each round, the committed files and
+   `git log base..branch`.
+
+If any step raises `PipelineError` or the run is interrupted with Ctrl-C, the status file records
+`failed: <message>` or `interrupted`, and the worktree is kept.
+
+## Sessions and roles
+
+`Run.agent(phase, spec, template, role=None, extra="")` runs one step. Steps with the same `role`
+(`"planner"` or `"critic"`) continue the same agent session. The first call for a role passes no
+session ID. The harness creates the session and prints its ID in its JSON output, and `agent()`
+reads it with `SESSION_ID_RE` and stores it in `Run.sessions[role]`. Later calls for that role
+resume the session with that ID. The implementer has no role, so it always starts fresh.
+
+**Never generate session IDs in the script.** opencode's free service rejects client-chosen IDs;
+see [harnesses.md](harnesses.md).
+
+## Files of a run
+
+Inside the worktree, everything is in `.auto-improve/<id>/` (referred to as `art` in code):
+
+| File | Purpose |
+|---|---|
+| `improvements-<id>.md` | The plan. Written by the planner and committed at the end. |
+| `critique-<id>.md` | The critic's working file, overwritten each round. The final version is committed. |
+| `critique-<id>-round-N.md` | A snapshot of each round. Not committed. |
+| `implementation-notes-<id>.md` | Written by the implementer only if it drops an item. Committed if present. |
+| `logs/NN-<phase>.log` | Raw harness output, one JSON event per line. `00-setup.log` is plain text. |
+| `logs/NN-<phase>.cmd` | The exact command that was run (`shlex.join`). |
+| `status` | `running pid=N`, `done`, `failed: …` or `interrupted`. |
+
+File names include the run ID even though the folder already does, so copies stay identifiable.
+
+## Watch and cleanup
+
+Neither of these needs a `Run`: they locate the run on disk.
+
+- **`find_worktree(run_id)`:** parses `git worktree list --porcelain` to find the worktree on the
+  branch `auto-improve/<id>`.
+- **`run_status(art)`:** reads the status file and returns `running`, `stale` (when the recorded PID
+  is no longer alive) or the final status.
+- **`watch`:**
+  - Each poll, it reads new bytes from every `logs/*.log` file, tracking a read position for each.
+  - Each new line goes through `format_event`, which handles Claude's `stream-json` output,
+    opencode's `--format json` output and plain text.
+  - It prints a notice when a `*.md` file's modification time changes. Round snapshots are skipped.
+  - It exits on a final status, or when the worktree disappears because a successful run removed
+    it.
+  - It reads the status *before* draining the logs, so the last lines aren't missed.
+- **`cleanup`:** refuses while the status is `running`. Otherwise it runs
+  `git worktree remove --force` (or `git worktree prune` if the worktree is already gone), then
+  `git branch -D auto-improve/<id>`.
+
+## Error handling conventions
+
+- Expected failures raise `PipelineError(message)`. `main` prints `error: <message>` and returns 1.
+- Each agent step must exit 0. Its output must also be checked, because a tool can exit 0 having
+  done nothing. opencode does this on some errors, which is why the critique's modification time
+  is checked.
+- argparse misuse goes through `parser.error` (exit 2). Ctrl-C returns 130.

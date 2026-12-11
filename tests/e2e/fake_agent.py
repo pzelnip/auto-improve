@@ -1,0 +1,70 @@
+"""Stand-in for an agent harness in tests; costs nothing and runs in milliseconds.
+
+Invoked as `fake_agent.py PROMPT [SESSION_ID]`. Prints claude-style stream-json
+events (including a session ID, as real harnesses do) and does what each
+pipeline prompt asks. It records the prompt it received in the plan/critique
+files, so tests can assert on exactly what each step was sent.
+
+Environment:
+    FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step
+    FAKE_DELAY=SECONDS                          pause after each event (for --watch demos)
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+prompt = sys.argv[1]
+session = sys.argv[2] if len(sys.argv) > 2 else str(uuid.uuid4())
+delay = float(os.environ.get("FAKE_DELAY", "0"))
+
+
+def emit(**event: object) -> None:
+    print(json.dumps(event), flush=True)
+    time.sleep(delay)
+
+
+def artifact(kind: str) -> Path:
+    return Path(re.search(rf"\.auto-improve/\w+/{kind}-\w+\.md", prompt).group(0))
+
+
+if "Examine this project" in prompt:
+    step = "plan"
+elif "Critique it" in prompt or "Re-examine" in prompt:
+    step = "critique"
+elif "Incorporate" in prompt:
+    step = "revise"
+else:
+    step = "implement"
+
+emit(type="system", subtype="init", session_id=session)
+emit(type="assistant", message={"content": [
+    {"type": "tool_use", "name": "Read", "input": {"file_path": "README.md"}},
+]})
+
+if os.environ.get("FAKE_FAIL") == step:
+    emit(type="result", subtype="error_during_execution", is_error=True, result="fake failure")
+    sys.exit(1)
+
+if step == "plan":
+    artifact("improvements").write_text(f"## PLAN PROMPT\n{prompt}")
+elif step == "critique":
+    critique = artifact("critique")
+    previous = critique.read_text() if critique.exists() else ""
+    verdict = "NO_MAJOR_ISSUES" if previous else "REVISE"
+    critique.write_text(f"{previous}## CRITIQUE PROMPT\n{prompt}\nVERDICT: {verdict}\n")
+elif step == "revise":
+    plan = artifact("improvements")
+    plan.write_text(f"{plan.read_text()}\n## REVISE PROMPT\n{prompt}")
+else:
+    Path("NOTES").write_text("notes\n")
+    subprocess.run(["git", "add", "NOTES"], check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "Add NOTES"], check=True)
+
+emit(type="assistant", message={"content": [{"type": "text", "text": f"Finished {step}."}]})
+emit(type="result", subtype="success", is_error=False, duration_ms=1000, total_cost_usd=0.0)
