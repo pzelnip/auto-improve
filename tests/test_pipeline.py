@@ -21,6 +21,7 @@ def test_successful_run_leaves_only_a_branch(cli, repo):
     ]
     assert len(git("worktree", "list").splitlines()) == 1
     assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
+    assert "warning: the implementer made no commits" not in out
 
 
 def test_critique_loop_stops_on_no_major_issues(cli):
@@ -157,3 +158,12 @@ def test_critique_that_writes_nothing_fails_the_run(cli, monkeypatch):
 
     assert code == 1
     assert "critic did not write/update" in out
+
+
+def test_implementer_without_commits_warns(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP", "implement")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 0
+    assert "warning: the implementer made no commits" in out

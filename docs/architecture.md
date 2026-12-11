@@ -39,7 +39,8 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
      session, and the run fails unless the plan file changed (same `fingerprint` check). The
      revise prompt always asks for a "Rejected feedback" section, so an untouched plan means the
      step failed.
-6. **`implement`:** a new session using the implement spec.
+6. **`implement`:** a new session using the implement spec. HEAD is recorded first, so `finish` can
+   count the implementer's commits.
 7. **`finish`:**
    - Check that the worktree is still on `auto-improve/<id>`. If the implementer switched branch or
      left HEAD detached, the run fails and the worktree is kept; nothing is switched back
@@ -53,7 +54,10 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
    - If `git status --porcelain` is clean, remove the worktree. If the implementer left
      uncommitted changes, keep it.
 8. **`summary`:** print the branch, focus, the verdict for each round, the committed files and
-   `git log base..branch`.
+   `git log base..branch`. If the implementer made no commits it prints a warning pointing at the
+   notes file on the branch, or at the logs if the worktree was kept. This is deliberately a
+   warning, not a failure: the implementer may legitimately drop every item and explain why in
+   the notes, and the plan and critique are still worth committing.
 
 If any step raises `PipelineError` or the run is interrupted with Ctrl-C, the status file records
 `failed: <message>` or `interrupted`, and the worktree is kept. An unexpected exception records

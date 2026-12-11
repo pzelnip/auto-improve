@@ -422,6 +422,8 @@ class Run:
                     raise PipelineError(f"planner did not update {self.plan_rel} in revise round {rnd}")
 
     def implement(self) -> None:
+        if not self.args.dry_run:
+            self.pre_implement = self.git("rev-parse", "HEAD", cwd=self.worktree)
         self.agent("implement", self.args.implement, IMPLEMENT_PROMPT)
 
     def finish(self) -> None:
@@ -441,6 +443,8 @@ class Run:
                                 f"not {self.branch}; worktree kept")
         self.committed = [p for p in (self.plan_rel, self.critique_rel, self.notes_rel)
                           if (self.worktree / p).is_file()]
+        self.implemented = int(self.git("rev-list", "--count", f"{self.pre_implement}..HEAD",
+                                        cwd=self.worktree))
         # -f: .auto-improve/ ignores itself (subfolders included) so the implementer can't commit it by accident
         self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
         message = f"Add auto-improve plan and critique (run {self.run_id})"
@@ -466,6 +470,15 @@ class Run:
             print(f"round {i}    {v}")
         print("committed  " + "\n           ".join(map(str, self.committed)))
         print(f"\ncommits ({len(commits.splitlines())}):\n{commits or '  (none)'}")
+        if not self.implemented:
+            # A warning, not a failure: dropping every item (and saying why) is legitimate.
+            if self.notes_rel in self.committed:
+                print(f"\nwarning: the implementer made no commits; see {self.notes_rel} on {self.branch}")
+            elif self.dirty:
+                print(f"\nwarning: the implementer made no commits and wrote no notes; see {self.logs}")
+            else:
+                print("\nwarning: the implementer made no commits and wrote no notes "
+                      "(its log was removed with the worktree)")
         if self.dirty:
             print(f"\nwarning: implementer left uncommitted changes, so the worktree was kept:\n"
                   f"  {self.worktree}\n{self.dirty}")
