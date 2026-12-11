@@ -84,3 +84,28 @@ def test_staged_leftovers_are_not_swept_into_the_plan_commit(cli, repo, monkeypa
     assert files and all(f.startswith(f".auto-improve/{run_id}/") for f in files)
     assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
     assert "implementer left uncommitted changes" in out
+
+
+def status(repo, run_id):
+    return (repo.parent / f"project-auto-improve-{run_id}" / ".auto-improve" / run_id
+            / "status").read_text()
+
+
+def test_switched_branch_fails_the_run_and_keeps_worktree(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_LEAVE", "switched")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert f"not auto-improve/{run_id}" in out
+    assert status(repo, run_id).startswith("failed: implementer left the worktree on elsewhere")
+
+
+def test_detached_head_fails_the_run_and_keeps_worktree(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_LEAVE", "detached")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert f"not auto-improve/{run_id}" in out
+    assert status(repo, run_id).startswith("failed: implementer left the worktree on a detached HEAD")

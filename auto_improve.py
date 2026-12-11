@@ -417,6 +417,13 @@ class Run:
         if self.args.dry_run:
             print(f"finish     commit plan + final critique; remove worktree, keep branch {self.branch}")
             return
+        try:
+            actual = self.git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=self.worktree)
+        except subprocess.CalledProcessError:
+            actual = None
+        if actual != self.branch:
+            raise PipelineError(f"implementer left the worktree on {actual or 'a detached HEAD'}, "
+                                f"not {self.branch}; worktree kept")
         self.committed = [p for p in (self.plan_rel, self.critique_rel, self.notes_rel)
                           if (self.worktree / p).is_file()]
         try:

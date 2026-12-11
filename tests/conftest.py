@@ -43,7 +43,8 @@ def repo(tmp_path, monkeypatch):
 def cli(ai, repo, monkeypatch, capsys):
     """Run auto-improve in-process with every harness replaced by the fake agent.
 
-    Returns (exit_code, stdout, run_id); run_id is None if no run was started.
+    Returns (exit_code, output, run_id): output is stdout followed by stderr, and run_id is None
+    if no run was started.
     """
     def fake_cmd(prompt, model, session, yolo):
         return [sys.executable, str(FAKE_AGENT), prompt, *([session] if session else [])]
@@ -55,7 +56,8 @@ def cli(ai, repo, monkeypatch, capsys):
     def run(*argv):
         monkeypatch.setattr(sys, "argv", ["auto-improve", *argv])
         code = ai.main()
-        out = capsys.readouterr().out
+        captured = capsys.readouterr()
+        out = captured.out + captured.err
         match = re.search(r"^run id +([0-9a-f]+)", out, re.MULTILINE)
         return code, out, match.group(1) if match else None
 

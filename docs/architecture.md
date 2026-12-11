@@ -38,6 +38,9 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
      session.
 6. **`implement`:** a new session using the implement spec.
 7. **`finish`:**
+   - Check that the worktree is still on `auto-improve/<id>`. If the implementer switched branch or
+     left HEAD detached, the run fails and the worktree is kept; nothing is switched back
+     automatically.
    - Commit the plan, the final critique and the implementation notes (if the file exists) with
      `git add -f`, because they're in an ignored folder. The message is "Add auto-improve plan and
      critique (run <id>)", plus a `Focus:` body if `--focus` was given. The commit names those

@@ -8,6 +8,7 @@ files, so tests can assert on exactly what each step was sent.
 Environment:
     FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step
     FAKE_LEAVE=staged                           after implementing, stage an uncommitted LEFTOVER file
+    FAKE_LEAVE=switched|detached                after implementing, switch to branch `elsewhere` or detach HEAD
     FAKE_DELAY=SECONDS                          pause after each event (for --watch demos)
 """
 
@@ -70,6 +71,10 @@ else:
     if leave == "staged":
         Path("LEFTOVER").write_text("leftover\n")
         subprocess.run(["git", "add", "LEFTOVER"], check=True)
+    elif leave == "switched":
+        subprocess.run(["git", "switch", "-q", "-c", "elsewhere"], check=True)
+    elif leave == "detached":
+        subprocess.run(["git", "switch", "-q", "--detach"], check=True)
 
 emit(type="assistant", message={"content": [{"type": "text", "text": f"Finished {step}."}]})
 emit(type="result", subtype="success", is_error=False, duration_ms=1000, total_cost_usd=0.0)

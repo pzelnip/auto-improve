@@ -22,7 +22,7 @@ pytest is only needed for development; the script itself stays standard-library 
   - The `repo` fixture builds a throwaway repo with git's global config disabled (no user hooks)
     and a fixed author.
   - The `cli` fixture runs `main()` in-process with harnesses faked, and returns
-    `(exit_code, stdout, run_id)`.
+    `(exit_code, output, run_id)`, where `output` is stdout followed by stderr.
 
 ### The fake agent
 
@@ -38,7 +38,8 @@ Environment variables control it:
 
 - `FAKE_FAIL=plan|critique|revise|implement` makes it exit 1 at that step.
 - `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after
-  committing.
+  committing. `FAKE_LEAVE=switched` makes it switch to a new branch `elsewhere`, and
+  `FAKE_LEAVE=detached` makes it detach HEAD.
 - `FAKE_DELAY=0.5` slows it down so `--watch` can be seen updating live.
 
 If you change a prompt's wording, check that the fake agent's step detection still matches. It
