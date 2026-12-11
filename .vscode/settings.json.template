@@ -1,4 +1,7 @@
 {
+  // Titlebar: kintsugi gold. Kintsugi is the Japanese art of mending broken pottery
+  // with gold, which suits a tool that heals and improves a codebase. The trim is
+  // urushi red, the lacquer that kintsugi gold is mixed into.
   "workbench.colorCustomizations": {
     "titleBar.activeBackground": "#C9A227",
     "titleBar.activeForeground": "#2B2108",
