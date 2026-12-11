@@ -9,8 +9,8 @@ Each phase runs a terminal agent harness headlessly, chosen per phase as
 `harness[:model]`. The model string is passed verbatim to the harness's own
 --model flag. All work happens in a fresh git worktree on a new branch
 `auto-improve/<run id>`. Working files (plan, critiques, logs) live in the
-self-ignored `.auto-improve/` inside it. On success the plan and final
-critique are committed to the branch as a last commit and the worktree is
+self-ignored `.auto-improve/<run id>/` inside it. On success the plan and
+final critique are committed there as a last commit and the worktree is
 removed, leaving just the branch. A failed run keeps its worktree for
 inspection (remove it with --cleanup).
 
@@ -188,7 +188,7 @@ class Run:
     def __post_init__(self) -> None:
         self.branch = f"auto-improve/{self.run_id}"
         self.worktree = self.repo.parent / f"{self.repo.name}-auto-improve-{self.run_id}"
-        self.art_rel = Path(".auto-improve")
+        self.art_rel = Path(".auto-improve") / self.run_id
         self.art = self.worktree / self.art_rel
         self.logs = self.art / "logs"
         self.plan_rel = self.art_rel / f"improvements-{self.run_id}.md"
@@ -263,7 +263,7 @@ class Run:
             return
         self.git("worktree", "add", "-b", self.branch, str(self.worktree), self.args.base)
         self.logs.mkdir(parents=True)
-        (self.art / ".gitignore").write_text("*\n")
+        (self.art.parent / ".gitignore").write_text("*\n")
         self.set_status(f"running pid={os.getpid()}")
 
     def set_status(self, status: str) -> None:
@@ -330,7 +330,7 @@ class Run:
         self.committed = [p for p in (self.plan_rel, self.critique_rel, self.notes_rel)
                           if (self.worktree / p).is_file()]
         try:
-            # -f: .auto-improve/ ignores itself so the implementer can't commit it by accident
+            # -f: .auto-improve/ ignores itself (subfolders included) so the implementer can't commit it by accident
             self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
             self.git("commit", "-q", "-m", f"Add auto-improve plan and critique (run {self.run_id})",
                      cwd=self.worktree)
@@ -489,7 +489,7 @@ def watch(run_id: str, poll: float = 1.0) -> None:
             raise PipelineError(f"run {run_id} has finished and its worktree was removed; "
                                 f"results are on branch {branch}")
         raise PipelineError(f"no worktree found for run {run_id}")
-    art = worktree / ".auto-improve"
+    art = worktree / ".auto-improve" / run_id
     print(f"watching run {run_id} in {worktree} (Ctrl-C to stop watching; the run continues)")
     offsets: dict[Path, int] = {}
     partial: dict[Path, bytes] = {}
@@ -544,7 +544,7 @@ def branch_exists(branch: str) -> bool:
 def cleanup(run_id: str) -> None:
     branch = f"auto-improve/{run_id}"
     worktree = find_worktree(run_id)
-    if worktree and run_status(worktree / ".auto-improve") == "running":
+    if worktree and run_status(worktree / ".auto-improve" / run_id) == "running":
         raise PipelineError(f"run {run_id} is still running; stop it first")
     removed = False
     if worktree:
