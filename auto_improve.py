@@ -291,9 +291,7 @@ class Run:
         return template.format(guidance=self.focus) if self.focus else ""
 
     def git(self, *argv: str, cwd: Path | None = None) -> str:
-        return subprocess.run(
-            ["git", *argv], cwd=cwd or self.repo, check=True, capture_output=True, text=True
-        ).stdout.strip()
+        return git(*argv, cwd=cwd or self.repo)
 
     def agent(self, phase: str, spec: Spec, template: str, role: str | None = None,
               extra: str = "") -> None:
@@ -338,7 +336,7 @@ class Run:
                 raise PipelineError(f"--{name}: {spec.harness!r} not found on PATH")
         try:
             self.git("rev-parse", "--verify", "--quiet", f"{self.args.base}^{{commit}}")
-        except subprocess.CalledProcessError:
+        except PipelineError:
             raise PipelineError(f"base {self.args.base!r} is not a commit")
         if self.git("status", "--porcelain"):
             print(f"note: uncommitted changes here are not included; worktree is cut from {self.args.base}")
@@ -419,28 +417,25 @@ class Run:
             return
         try:
             actual = self.git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=self.worktree)
-        except subprocess.CalledProcessError:
+        except PipelineError:
             actual = None
         if actual != self.branch:
             raise PipelineError(f"implementer left the worktree on {actual or 'a detached HEAD'}, "
                                 f"not {self.branch}; worktree kept")
         self.committed = [p for p in (self.plan_rel, self.critique_rel, self.notes_rel)
                           if (self.worktree / p).is_file()]
-        try:
-            # -f: .auto-improve/ ignores itself (subfolders included) so the implementer can't commit it by accident
-            self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
-            message = f"Add auto-improve plan and critique (run {self.run_id})"
-            if self.focus:
-                message += f"\n\nFocus:\n{self.focus}"
-            # pathspec: commit only these files, never anything the implementer left staged
-            self.git("commit", "-q", "-m", message, "--", *map(str, self.committed), cwd=self.worktree)
-            self.dirty = self.git("status", "--porcelain", cwd=self.worktree)
-            self.set_status("done")  # before removal, so --watch sees it
-            if not self.dirty:
-                # --force only because of ignored build output (.env, venv...); tree is clean
-                self.git("worktree", "remove", "--force", str(self.worktree))
-        except subprocess.CalledProcessError as exc:
-            raise PipelineError(f"finishing failed: {' '.join(exc.cmd)}: {exc.stderr.strip()}")
+        # -f: .auto-improve/ ignores itself (subfolders included) so the implementer can't commit it by accident
+        self.git("add", "-f", "--", *map(str, self.committed), cwd=self.worktree)
+        message = f"Add auto-improve plan and critique (run {self.run_id})"
+        if self.focus:
+            message += f"\n\nFocus:\n{self.focus}"
+        # pathspec: commit only these files, never anything the implementer left staged
+        self.git("commit", "-q", "-m", message, "--", *map(str, self.committed), cwd=self.worktree)
+        self.dirty = self.git("status", "--porcelain", cwd=self.worktree)
+        self.set_status("done")  # before removal, so --watch sees it
+        if not self.dirty:
+            # --force only because of ignored build output (.env, venv...); tree is clean
+            self.git("worktree", "remove", "--force", str(self.worktree))
 
     def summary(self) -> None:
         if self.args.dry_run:
@@ -473,14 +468,23 @@ class Run:
         except KeyboardInterrupt:
             self.set_status("interrupted")
             raise
+        except Exception as exc:  # a bug: record it, but keep the traceback
+            self.set_status(f"failed: unexpected {type(exc).__name__}: {exc}")
+            raise
         self.summary()
 
 
 # --- Watch & cleanup --------------------------------------------------------
 
 
-def git(*argv: str) -> str:
-    return subprocess.run(["git", *argv], check=True, capture_output=True, text=True).stdout.strip()
+def git(*argv: str, cwd: Path | None = None) -> str:
+    """Run git and return its stdout; a failure raises PipelineError with git's stderr."""
+    try:
+        return subprocess.run(
+            ["git", *argv], cwd=cwd, check=True, capture_output=True, text=True
+        ).stdout.strip()
+    except subprocess.CalledProcessError as exc:
+        raise PipelineError(f"git {' '.join(argv)} failed: {exc.stderr.strip()}")
 
 
 def find_worktree(run_id: str) -> Path | None:
@@ -694,7 +698,7 @@ def main() -> int:
 
     try:
         repo = Path(git("rev-parse", "--show-toplevel"))
-    except subprocess.CalledProcessError:
+    except PipelineError:
         parser.error("must be run inside a git repository")
 
     try:

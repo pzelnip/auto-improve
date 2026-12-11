@@ -53,7 +53,8 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
    `git log base..branch`.
 
 If any step raises `PipelineError` or the run is interrupted with Ctrl-C, the status file records
-`failed: <message>` or `interrupted`, and the worktree is kept.
+`failed: <message>` or `interrupted`, and the worktree is kept. An unexpected exception records
+`failed: unexpected <Type>: <message>` and is re-raised.
 
 ## Sessions and roles
 
@@ -105,6 +106,11 @@ Neither of these needs a `Run`: they locate the run on disk.
 ## Error handling conventions
 
 - Expected failures raise `PipelineError(message)`. `main` prints `error: <message>` and returns 1.
+- Every git call goes through `git()` (or `Run.git`, which wraps it). A failing git command raises
+  `PipelineError("git <args> failed: <git's stderr>")`, so it shows as a clean error, never a
+  traceback.
+- Any other exception is a bug: `execute` records `failed: unexpected <Type>: <message>` in the
+  status file, keeps the worktree, and re-raises so the traceback is still shown.
 - Each agent step must exit 0. Its output must also be checked, because a tool can exit 0 having
   done nothing. opencode does this on some errors, which is why the critique's modification time
   is checked.

@@ -1,5 +1,9 @@
 """End-to-end runs of the real pipeline against tests/e2e/fake_agent.py."""
 
+from types import SimpleNamespace
+
+import pytest
+
 from conftest import git
 
 
@@ -109,3 +113,29 @@ def test_detached_head_fails_the_run_and_keeps_worktree(cli, repo, monkeypatch):
     assert code == 1
     assert f"not auto-improve/{run_id}" in out
     assert status(repo, run_id).startswith("failed: implementer left the worktree on a detached HEAD")
+
+
+def test_worktree_path_collision_is_a_clean_error(ai, cli, repo, monkeypatch):
+    monkeypatch.setattr(ai.uuid, "uuid4", lambda: SimpleNamespace(hex="deadbeef" * 4))
+    (repo.parent / "project-auto-improve-deadbeef").mkdir()
+    (repo.parent / "project-auto-improve-deadbeef" / "file").write_text("x\n")
+
+    code, out, _ = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert "git worktree add" in out
+    assert "already exists" in out
+
+
+def test_unexpected_error_is_recorded_in_status(ai, cli, repo, monkeypatch):
+    def boom(self):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(ai.Run, "implement", boom)
+
+    with pytest.raises(RuntimeError):
+        cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    run_id = git("branch", "--list", "--format=%(refname:short)", "auto-improve/*").removeprefix(
+        "auto-improve/")
+    assert status(repo, run_id) == "failed: unexpected RuntimeError: boom\n"
