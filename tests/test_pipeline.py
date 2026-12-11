@@ -1,5 +1,8 @@
 """End-to-end runs of the real pipeline against tests/e2e/fake_agent.py."""
 
+import os
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -168,3 +171,87 @@ def test_implementer_without_commits_warns(cli, monkeypatch):
 
     assert code == 0
     assert "warning: the implementer made no commits" in out
+
+
+def test_dry_run_creates_nothing(cli):
+    code, out, _ = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                       "--dry-run")
+
+    assert code == 0
+    assert "<plan prompt>" in out
+    assert "<planner session>" in out
+    assert len(git("worktree", "list").splitlines()) == 1
+    assert git("branch", "--list", "auto-improve/*") == ""
+
+
+def test_setup_runs_in_worktree_with_source_repo(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+
+    _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                       "--setup", 'echo "$SOURCE_REPO" > from-setup.txt')
+
+    written = (repo.parent / f"project-auto-improve-{run_id}" / "from-setup.txt").read_text()
+    assert Path(written.strip()).resolve() == repo.resolve()
+
+
+def test_failing_setup_fails_the_run(cli, repo):
+    code, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                          "--setup", "exit 3")
+
+    assert code == 1
+    assert status(repo, run_id).startswith("failed: setup exited 3")
+
+
+def test_missing_verdict_counts_as_revise(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_VERDICT", "none")
+
+    code, out, _ = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                       "--rounds", "1")
+
+    assert code == 0
+    assert "round 1    missing -> treated as REVISE" in out
+
+
+def test_rounds_limit_stops_the_loop(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_VERDICT", "none")
+
+    code, out, _ = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                       "--rounds", "2")
+
+    steps = re.findall(r"^\[\d+\] (\S+)", out, re.MULTILINE)
+    assert code == 0
+    assert steps == ["plan", "critique-1", "revise-1", "critique-2", "revise-2", "implement"]
+
+
+def test_cleanup_refuses_a_running_run(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+    _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+    worktree = repo.parent / f"project-auto-improve-{run_id}"
+    (worktree / ".auto-improve" / run_id / "status").write_text(f"running pid={os.getpid()}\n")
+
+    code, out, _ = cli("--cleanup", run_id)
+
+    assert code == 1
+    assert "still running" in out
+    assert worktree.is_dir()
+
+
+def test_watch_after_success_points_to_branch(ai, cli):
+    _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    with pytest.raises(ai.PipelineError, match="results are on branch"):
+        ai.watch(run_id)
+
+
+def test_watch_unknown_run(cli):
+    code, out, _ = cli("--watch", "00000000")
+
+    assert code == 1
+    assert "no worktree found" in out
+
+
+def test_cleanup_unknown_run(cli):
+    code, out, _ = cli("--cleanup", "00000000")
+
+    assert code == 1
+    assert "nothing found" in out

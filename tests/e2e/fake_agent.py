@@ -8,6 +8,7 @@ files, so tests can assert on exactly what each step was sent.
 Environment:
     FAKE_FAIL=plan|critique|revise|implement   exit 1 at that step, after printing a plain-text
                                                 `Error: fake failure` with no trailing newline
+    FAKE_VERDICT=none                           the critic leaves out its VERDICT line
     FAKE_SKIP=plan|critique|revise|implement   exit 0 at that step without doing its work
     FAKE_LEAVE=staged                           after implementing, stage an uncommitted LEFTOVER file
     FAKE_LEAVE=switched|detached                after implementing, switch to branch `elsewhere` or detach HEAD
@@ -64,7 +65,11 @@ elif step == "critique":
     critique = artifact("critique")
     previous = critique.read_text() if critique.exists() else ""
     verdict = "NO_MAJOR_ISSUES" if previous else "REVISE"
-    critique.write_text(f"{previous}## CRITIQUE PROMPT\n{prompt}\nVERDICT: {verdict}\n")
+    recorded, verdict_line = prompt, f"VERDICT: {verdict}\n"
+    if os.environ.get("FAKE_VERDICT") == "none":
+        # the prompt's own `VERDICT: ...` examples would otherwise be parsed as the verdict
+        recorded, verdict_line = prompt.replace("VERDICT:", "VERDICT"), ""
+    critique.write_text(f"{previous}## CRITIQUE PROMPT\n{recorded}\n{verdict_line}")
 elif step == "revise":
     plan = artifact("improvements")
     plan.write_text(f"{plan.read_text()}\n## REVISE PROMPT\n{prompt}")

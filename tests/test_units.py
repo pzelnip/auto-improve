@@ -1,5 +1,8 @@
 import argparse
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -133,3 +136,17 @@ def test_format_event_opencode_tool_use(ai):
 
 def test_format_event_plain_text_passes_through(ai):
     assert ai.format_event("Error: Free usage limit reached.") == ["    Error: Free usage limit reached."]
+
+
+def test_run_status_stale_for_dead_pid(ai, tmp_path):
+    proc = subprocess.Popen([sys.executable, "-c", ""])
+    proc.wait()
+    (tmp_path / "status").write_text(f"running pid={proc.pid}\n")
+
+    assert ai.run_status(tmp_path) == "stale"
+
+
+def test_run_status_running_for_live_pid(ai, tmp_path):
+    (tmp_path / "status").write_text(f"running pid={os.getpid()}\n")
+
+    assert ai.run_status(tmp_path) == "running"

@@ -10,12 +10,16 @@ uv run --with pytest python -m pytest -k focus
 pytest is only needed for development; the script itself stays standard-library only.
 
 - **`tests/test_units.py`:** pure functions, including spec parsing, harness commands, the session-ID
-  regex, verdict parsing, placeholders, `read_focus` and `format_event`.
+  regex, verdict parsing, placeholders, `read_focus`, `format_event` and `run_status`.
 - **`tests/test_pipeline.py`:** end-to-end runs of the real `main()` in a throwaway git repo.
   - Every harness is swapped for `tests/e2e/fake_agent.py`.
-  - These tests cover the whole flow: the worktree, critique rounds, the verdict stopping early,
-    `--focus` reaching the right prompts, the final commit, worktree removal, `--watch` replaying a
-    failed run, and `--cleanup`.
+  - These tests cover the whole flow: the worktree, critique rounds, the verdict stopping early, a
+    missing verdict counting as REVISE, `--rounds` running out, `--focus` reaching the right
+    prompts, `--setup` (with `$SOURCE_REPO`, and failing), `--dry-run` creating nothing, the final
+    commit, worktree removal, the write checks on each step, the implementer leaving staged files
+    or another branch, the no-commits warning, clean git errors, `--watch` replaying a failed run
+    or pointing at the branch of a finished one, and `--cleanup` (including refusing a running run
+    and unknown run IDs).
 - **`tests/conftest.py`:**
   - The `ai` fixture loads a **fresh copy** of `auto_improve.py` for each test, so monkeypatching
     `TOOLS` and similar stays isolated.
@@ -40,6 +44,8 @@ Environment variables control it:
   a JSON error event, then `Error: fake failure` as plain text with no trailing newline.
 - `FAKE_SKIP=plan|critique|revise|implement` makes it exit 0 at that step, with its usual events,
   but without doing the step's work. This simulates opencode's silent failures.
+- `FAKE_VERDICT=none` makes the critic write its file as usual but leave out the `VERDICT:` line
+  (it also drops the colon from the `VERDICT:` examples in the prompt it records).
 - `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after
   committing. `FAKE_LEAVE=switched` makes it switch to a new branch `elsewhere`, and
   `FAKE_LEAVE=detached` makes it detach HEAD.
