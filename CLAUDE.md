@@ -52,7 +52,7 @@ uv run --with pytest python -m pytest -k focus     # a subset
 
 ## Workflow
 
-- Work on a feature branch, not `main`.
+- Commit directly to `main`; don't cut feature branches.
 - Each change is a separate, isolated commit.
 
 ## Tests

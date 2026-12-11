@@ -65,7 +65,7 @@ These came up while the tool was designed. Don't propose them again without a ne
 ## Working conventions the owner uses
 
 - Each change is a separate, isolated commit with a clear message.
-- Do work on a feature branch, not `main`.
+- Commit directly to `main` in this repo; don't cut feature branches.
 
 ## Ideas discussed but not built
 
