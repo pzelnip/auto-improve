@@ -106,16 +106,21 @@ decisions yourself and note them where relevant.
 """
 
 PLAN_PROMPT = """\
-Examine this project. Identify areas of improvement. Write them as a plan to
-{plan}: one numbered section per improvement, each with its rationale, the
-files it touches, and how to verify it. Do not change any other files.
+Examine this project. Identify areas of improvement, then rank them by value
+(benefit against cost and risk). Write at most the top {max_improvements} as a plan to
+{plan}: one numbered section per improvement, in priority order, each with
+its rationale, the files it touches, and how to verify it. List any others
+you considered, one line each, under a final unnumbered "Deferred" heading;
+they won't be implemented. Do not change any other files.
 """
 
 CRITIQUE_PROMPT = """\
 {plan} contains a plan of improvements for this project. Critique it against
 the actual codebase: wrong assumptions, risky or low-value items, missing
-steps, ordering problems, better alternatives. Write the critique to
-{critique}. Do not change any other files.
+steps, ordering problems, better alternatives. The plan may hold at most
+{max_improvements} numbered improvements, with the rest listed as deferred: where a
+deferred item is worth more than a numbered one, say which to swap. Write the
+critique to {critique}. Do not change any other files.
 
 End the critique with exactly one final line, either
 `VERDICT: REVISE` or `VERDICT: NO_MAJOR_ISSUES`.
@@ -133,9 +138,10 @@ End the critique with exactly one final line, either
 
 REVISE_PROMPT = """\
 {critique} contains a critique of the plan in {plan}. Incorporate that
-feedback into {plan}. Where you deliberately don't take a point, record it
-and why in a "Rejected feedback" section at the end of the plan. Do not
-change any other files.
+feedback into {plan}. Keep at most {max_improvements} numbered improvements: if
+the feedback adds or promotes one, move a lower-priority item to "Deferred".
+Where you deliberately don't take a point, record it and why in a "Rejected
+feedback" section at the end of the plan. Do not change any other files.
 """
 
 # Resumes the session of a plan, critique or revise step whose file is missing
@@ -149,7 +155,7 @@ discarded. Do the work the last step asked for and write the result to
 
 IMPLEMENT_PROMPT = """\
 {plan} contains a plan for a number of improvements to this project.
-Implement it.
+Implement its numbered improvements; skip anything listed under "Deferred".
 
 - Make each improvement a separate, isolated commit with a clear message.
 - Run the project's tests (see its CLAUDE.md / README) before each commit.
@@ -313,7 +319,8 @@ class Run:
 
     def fmt(self, template: str, extra: str = "") -> str:
         prompt = PREAMBLE.format(branch=self.branch) + "\n" + template.format(
-            plan=self.plan_rel, critique=self.critique_rel, notes=self.notes_rel
+            plan=self.plan_rel, critique=self.critique_rel, notes=self.notes_rel,
+            max_improvements=self.args.max_improvements,
         )
         return prompt + "\n" + extra if extra else prompt
 
@@ -761,6 +768,9 @@ def main() -> int:
     other.add_argument("--watch", metavar="RUN_ID", help="follow a run's progress from another terminal")
     other.add_argument("--cleanup", metavar="RUN_ID", help="remove a run's worktree and branch")
     parser.add_argument("--rounds", type=int, default=2, help="max critique/revise cycles (default 2)")
+    parser.add_argument("--max-improvements", type=int, default=5, metavar="N",
+                        help="most improvements the plan may include; the planner ranks what it "
+                             "finds and defers the rest (default 5)")
     parser.add_argument("--step-timeout", type=float, metavar="MINUTES",
                         help="fail the run if --setup or any agent step takes longer (default: no limit)")
     parser.add_argument("--base", default="main", help="branch to cut the worktree from (default main)")
@@ -777,6 +787,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be at least 1")
+    if args.max_improvements < 1:
+        parser.error("--max-improvements must be at least 1")
     if args.step_timeout is not None and args.step_timeout <= 0:
         parser.error("--step-timeout must be greater than 0")
 

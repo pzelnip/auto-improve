@@ -34,6 +34,7 @@ else: kick it off, come back about an hour later, and find a branch.
 | The harness assigns session IDs; the script reads them from the output | opencode rejects made-up IDs with a misleading error. See [harnesses.md](harnesses.md). |
 | Logs are raw JSON, streamed live | They work with `--watch` and `jq`. The command goes in a separate `.cmd` file so logs are pure event streams. |
 | `--watch` shows activity plus notices when files are written | Owner chose this over dumping whole files: a plan can be about 500 lines. |
+| `--max-improvements N` (default 5) caps the plan; the rest go under "Deferred" | Owner found 20+ item plans too much to review. The planner still explores freely but must rank and keep the top N. Deferred items stay visible in the committed plan. Enforced by the plan, critique, revise and implement prompts, not by parsing the plan. |
 | A missing verdict counts as REVISE | When unsure, take the critique seriously. `--rounds` still bounds the loop. |
 | The planner records a "Rejected feedback" section | Stops it accepting everything, and records where the models disagreed. |
 | **No desktop notifications** | Owner asked for them to be removed. |

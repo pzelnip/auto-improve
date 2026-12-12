@@ -14,8 +14,8 @@ pytest is only needed for development; the script itself stays standard-library 
 - **`tests/test_pipeline.py`:** end-to-end runs of the real `main()` in a throwaway git repo.
   - Every harness is swapped for `tests/e2e/fake_agent.py`.
   - These tests cover the whole flow: the worktree, critique rounds, the verdict stopping early, a
-    missing verdict counting as REVISE, `--rounds` running out, `--focus` reaching the right
-    prompts, `--setup` (with `$SOURCE_REPO`, and failing), `--dry-run` creating nothing, the final
+    missing verdict counting as REVISE, `--rounds` running out, `--max-improvements` reaching the
+    plan, critique, revise and implement prompts, `--focus` reaching the right prompts, `--setup` (with `$SOURCE_REPO`, and failing), `--dry-run` creating nothing, the final
     commit, worktree removal, the write checks on each step, the implementer leaving staged files
     or another branch, the no-commits warning, clean git errors, `--watch` replaying a failed run
     or pointing at the branch of a finished one, and `--cleanup` (including refusing a running run

@@ -59,6 +59,36 @@ def test_focus_reaches_planner_and_first_critique_only(cli):
         f"Focus:\nonly look at auto-improve/{run_id}"
 
 
+def test_max_improvements_defaults_to_five(cli):
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert "Write at most the top 5 as a plan" in committed(run_id, "improvements")
+
+
+def test_max_improvements_reaches_plan_critique_revise_and_implement(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_LEAVE", "staged")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                            "--max-improvements", "3")
+
+    plan = committed(run_id, "improvements")
+    logs = repo.parent / f"project-auto-improve-{run_id}" / ".auto-improve" / run_id / "logs"
+    implement = next(logs.glob("*-implement.cmd")).read_text()
+    assert code == 0
+    assert "Write at most the top 3 as a plan" in plan
+    assert "Keep at most 3 numbered improvements" in plan
+    assert "at most\n3 numbered improvements" in committed(run_id, "critique")
+    assert "skip anything listed under \"Deferred\"" in implement
+
+
+def test_max_improvements_must_be_positive(cli):
+    with pytest.raises(SystemExit) as exc:
+        cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+            "--dry-run", "--max-improvements", "0")
+
+    assert exc.value.code == 2
+
+
 def test_failed_run_keeps_worktree_and_watch_replays_it(ai, cli, repo, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_FAIL", "implement")
     code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")

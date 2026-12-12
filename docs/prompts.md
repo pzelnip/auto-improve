@@ -5,7 +5,8 @@ them. `Run.fmt(template, extra)` builds each prompt in this order:
 
 1. `PREAMBLE`, with `{branch}` filled in.
 2. The template, with `{plan}`, `{critique}` and `{notes}` filled in. These are paths relative to
-   the worktree root, like `.auto-improve/<id>/improvements-<id>.md`.
+   the worktree root, like `.auto-improve/<id>/improvements-<id>.md`. `{max_improvements}` is
+   `--max-improvements` (default 5).
 3. `extra`, if given. This is how `--focus` guidance is added.
 
 ## Which prompt each step gets
@@ -29,6 +30,14 @@ them. `Run.fmt(template, extra)` builds each prompt in this order:
 - **`PLAN_PROMPT` is deliberately generic** ("Examine this project. Identify areas of improvement.")
   so runs explore freely. It asks for numbered sections with rationale, files touched and how to
   verify each item, because the implementer works from exactly that.
+- **`--max-improvements` caps the numbered sections** (default 5), because unbounded plans ran to
+  20+ items, too many to review. The planner may still consider anything, but ranks by value,
+  keeps the top N in priority order, and lists the rest one line each under "Deferred". The cap is
+  enforced by the prompts, not by parsing the plan:
+  - `CRITIQUE_PROMPT` tells the critic about the cap and asks it to name swaps where a deferred
+    item beats a numbered one, rather than just asking for more.
+  - `REVISE_PROMPT` says to stay within the cap, deferring a lower-priority item to make room.
+  - `IMPLEMENT_PROMPT` says to implement only the numbered items and skip "Deferred".
 - **"Do not change any other files"** appears in every plan and critique prompt, so that only the
   implementer changes code.
 - **Critique prompts must end with a verdict line.** `parse_verdict` is forgiving: it takes the last

@@ -54,6 +54,7 @@ To see the valid models:
 |---|---|
 | `--plan`, `--critique`, `--implement` | Harness and model for each phase. All three are required to start a run. |
 | `--rounds N` | Maximum number of critique/revise cycles (default 2). |
+| `--max-improvements N` | Most improvements the plan may include (default 5). The planner ranks everything it finds, keeps the top N, and lists the rest under "Deferred" in the plan, where they're recorded but not implemented. |
 | `--step-timeout MINUTES` | Fail the run if `--setup` or any single agent step runs longer than this (default: no limit). The step's whole process group is killed. |
 | `--base BRANCH` | Branch to cut the worktree from (default `main`). |
 | `--setup CMD` | Shell command run in the new worktree before any agent starts, for example to copy a `.env` and build a virtualenv. `$SOURCE_REPO` is set to your original checkout. Single-quote it. |
