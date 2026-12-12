@@ -17,6 +17,7 @@ them. `Run.fmt(template, extra)` builds each prompt in this order:
 | critique, rounds 2+ | `RECRITIQUE_PROMPT` | resumes the critic |
 | revise | `REVISE_PROMPT` | resumes the planner |
 | implement | `IMPLEMENT_PROMPT` | new session |
+| retry of plan, critique or revise | `RETRY_PROMPT` | resumes that step's session |
 
 ## Why the prompts say what they say
 
@@ -36,6 +37,11 @@ them. `Run.fmt(template, extra)` builds each prompt in this order:
 - **`REVISE_PROMPT` asks for a "Rejected feedback" section.** This stops the planner accepting
   every point, and records where the two models disagreed. That's often the most useful thing to
   read when reviewing a run.
+- **`RETRY_PROMPT` says a chat reply is discarded.** It's sent once, by resuming the session,
+  when a plan, critique or revise step leaves its file missing or unchanged. The case that prompted
+  it: an opencode critic did the round-2 review but put the whole critique in its final message
+  instead of overwriting the file. The prompt names the file and says to use a file-writing tool,
+  because "your reply is lost" is the part the agent got wrong.
 - **`IMPLEMENT_PROMPT`:**
   - One isolated commit per improvement, so unwanted items are easy to drop.
   - Run the tests before each commit.

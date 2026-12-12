@@ -7,7 +7,7 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
 | Section | What's in it |
 |---|---|
 | Harnesses | `claude_cmd`, `opencode_cmd`, `TOOLS`, `SESSION_ID_RE`, `CLAUDE_ALLOWED_TOOLS`. See [harnesses.md](harnesses.md). |
-| Prompts | `PREAMBLE`, `PLAN_PROMPT`, `CRITIQUE_PROMPT`, `RECRITIQUE_PROMPT`, `REVISE_PROMPT`, `IMPLEMENT_PROMPT`, `FOCUS_PLAN`, `FOCUS_CRITIQUE`. See [prompts.md](prompts.md). |
+| Prompts | `PREAMBLE`, `PLAN_PROMPT`, `CRITIQUE_PROMPT`, `RECRITIQUE_PROMPT`, `REVISE_PROMPT`, `IMPLEMENT_PROMPT`, `RETRY_PROMPT`, `FOCUS_PLAN`, `FOCUS_CRITIQUE`. See [prompts.md](prompts.md). |
 | Focus guidance | `PLACEHOLDERS` registry, `read_focus`, `expand_placeholders`, `placeholder_help`. |
 | Pipeline | `parse_verdict`, `Spec` / `parse_spec`, `PipelineError`, and the `Run` class, which does one pipeline run. |
 | Watch & cleanup | `find_worktree`, `run_status`, `format_event`, `watch` / `watch_once`, `cleanup`. |
@@ -26,17 +26,19 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
    - Write the status file.
 3. **`setup`:** run `--setup` in the worktree with `SOURCE_REPO` set to the original checkout.
    Its output goes to `logs/00-setup.log`.
-4. **`plan`:** the first planner call. If the plan file wasn't written, the run fails.
+4. **`plan`:** the first planner call. If the plan file wasn't written, it's asked again (see
+   "Asking again" below), then the run fails.
 5. **`critique_loop`,** for each round up to `--rounds`:
    - **Critic call:** the first round starts a new session; later rounds resume it.
-   - **Write check:** the run fails unless the critique file was written or updated. "Updated" is
+   - **Write check:** the critique file must be written or updated, or the critic is asked again
+     and the run fails if it still isn't. "Updated" is
      judged by `fingerprint` (modification time in nanoseconds, size and a SHA-1 of the contents),
      so a rewrite within one coarse timestamp tick still counts, and a deleted file fails.
    - **Snapshot:** copy the critique to `critique-<id>-round-N.md`.
    - **Verdict:** read it with `parse_verdict`, which finds the last `VERDICT: REVISE|NO_MAJOR_ISSUES`
      (case-insensitive, ignoring markdown such as `**`). A missing verdict counts as REVISE.
    - **Next:** `NO_MAJOR_ISSUES` stops the loop. Otherwise a revise call resumes the planner
-     session, and the run fails unless the plan file changed (same `fingerprint` check). The
+     session, and the plan file must change (same `fingerprint` check, same asking again). The
      revise prompt always asks for a "Rejected feedback" section, so an untouched plan means the
      step failed.
 6. **`implement`:** a new session using the implement spec. HEAD is recorded first, so `finish` can
@@ -62,6 +64,16 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
 If any step raises `PipelineError` or the run is interrupted with Ctrl-C, the status file records
 `failed: <message>` or `interrupted`, and the worktree is kept. An unexpected exception records
 `failed: unexpected <Type>: <message>` and is re-raised.
+
+### Asking again
+
+Plan, critique and revise steps go through `Run.agent_writing`, which fingerprints the step's file
+before the call. If the file is then missing or unchanged, it prints `<file> missing or unchanged;
+asking again` and makes one more call, `<phase>-retry` (its own step number and log), which
+resumes the same session with `RETRY_PROMPT`. If the file still isn't written, the run fails with
+a message ending "even when asked again". One retry is the limit: an agent that ignores two direct
+instructions is unlikely to manage a third, and each call costs a step's worth of time and tokens.
+The implement step isn't retried, because it has no single file to check and no session to resume.
 
 ### Step timeout
 

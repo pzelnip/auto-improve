@@ -154,6 +154,7 @@ def test_revise_that_leaves_the_plan_unchanged_fails_the_run(cli, repo, monkeypa
 
     assert code == 1
     assert status(repo, run_id).startswith("failed: planner did not update")
+    assert status(repo, run_id).rstrip().endswith("even when asked again")
 
 
 def test_critique_that_writes_nothing_fails_the_run(cli, monkeypatch):
@@ -163,6 +164,48 @@ def test_critique_that_writes_nothing_fails_the_run(cli, monkeypatch):
 
     assert code == 1
     assert "critic did not write/update" in out
+    assert "even when asked again" in out
+
+
+def test_plan_that_writes_nothing_fails_the_run(cli, repo, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP", "plan")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 1
+    assert status(repo, run_id).startswith("failed: planner did not write")
+
+
+def test_plan_written_only_when_asked_again_continues_the_run(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP_ONCE", "plan")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 0
+    assert "[02] plan-retry" in out
+    assert "Your last step was meant to write" in committed(run_id, "improvements")
+
+
+def test_critique_written_only_when_asked_again_continues_the_run(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP_ONCE", "critique")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 0
+    assert f".auto-improve/{run_id}/critique-{run_id}.md missing or unchanged; asking again" in out
+    assert "[03] critique-1-retry" in out
+    assert "round 1    REVISE" in out
+    assert "round 2    NO_MAJOR_ISSUES" in out
+
+
+def test_revise_written_only_when_asked_again_continues_the_run(cli, monkeypatch):
+    monkeypatch.setenv("FAKE_SKIP_ONCE", "revise")
+
+    code, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
+
+    assert code == 0
+    assert "[04] revise-1-retry" in out
+    assert "Your last step was meant to write" in committed(run_id, "improvements")
 
 
 def test_implementer_without_commits_warns(cli, monkeypatch):

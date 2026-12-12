@@ -137,6 +137,15 @@ and why in a "Rejected feedback" section at the end of the plan. Do not
 change any other files.
 """
 
+# Resumes the session of a plan, critique or revise step whose file is missing
+# or unchanged. Filled in with {target} before the usual fmt() fields.
+RETRY_PROMPT = """\
+Your last step was meant to write {target}, but that file is missing or
+unchanged. Only that file is read: anything you put in your reply is
+discarded. Do the work the last step asked for and write the result to
+{target} now, using your file-writing tool. Do not change any other files.
+"""
+
 IMPLEMENT_PROMPT = """\
 {plan} contains a plan for a number of improvements to this project.
 Implement it.
@@ -344,6 +353,19 @@ class Run:
                 raise PipelineError(f"{phase}: no session ID found in {log}")
             self.sessions[role] = match.group(1)
 
+    def agent_writing(self, target_rel: Path, phase: str, spec: Spec, template: str, role: str,
+                      extra: str = "") -> bool:
+        """Run a step that must write target_rel, resuming its session once to ask again if it
+        doesn't. Return whether the file ended up written or changed."""
+        target = self.worktree / target_rel
+        before = fingerprint(target)
+        self.agent(phase, spec, template, role=role, extra=extra)
+        if self.args.dry_run or fingerprint(target) not in (None, before):
+            return True
+        print(f"     {target_rel} missing or unchanged; asking again")
+        self.agent(f"{phase}-retry", spec, RETRY_PROMPT.format(target=target_rel), role=role)
+        return fingerprint(target) not in (None, before)
+
     def run_logged(self, phase: str, cmd: list[str] | str, log: Path, **kwargs: object) -> int:
         """Run cmd in the worktree with output to log, within --step-timeout; return its exit code."""
         minutes = self.args.step_timeout
@@ -404,27 +426,24 @@ class Run:
             raise PipelineError(f"setup exited {returncode}; see {log}")
 
     def plan(self) -> None:
-        self.agent("plan", self.args.plan, PLAN_PROMPT, role="planner", extra=self.focus_block(FOCUS_PLAN))
-        if not self.args.dry_run and not (self.worktree / self.plan_rel).is_file():
-            raise PipelineError(f"planner did not write {self.plan_rel}")
+        if not self.agent_writing(self.plan_rel, "plan", self.args.plan, PLAN_PROMPT, "planner",
+                                  extra=self.focus_block(FOCUS_PLAN)):
+            raise PipelineError(f"planner did not write {self.plan_rel}, even when asked again")
 
     def critique_loop(self) -> None:
         critique = self.worktree / self.critique_rel
-        plan = self.worktree / self.plan_rel
         for rnd in range(1, self.args.rounds + 1):
-            before = fingerprint(critique)
-            self.agent(
-                f"critique-{rnd}", self.args.critique,
+            if not self.agent_writing(
+                self.critique_rel, f"critique-{rnd}", self.args.critique,
                 CRITIQUE_PROMPT if rnd == 1 else RECRITIQUE_PROMPT,
-                role="critic",
+                "critic",
                 extra=self.focus_block(FOCUS_CRITIQUE) if rnd == 1 else "",
-            )
+            ):
+                raise PipelineError(f"critic did not write/update {self.critique_rel} in round {rnd}, "
+                                    "even when asked again")
             if self.args.dry_run:
                 verdict = "REVISE"
             else:
-                after = fingerprint(critique)
-                if after is None or after == before:
-                    raise PipelineError(f"critic did not write/update {self.critique_rel} in round {rnd}")
                 shutil.copy(critique, self.art / f"critique-{self.run_id}-round-{rnd}.md")
                 verdict = parse_verdict(critique.read_text())
                 if verdict is None:
@@ -435,12 +454,10 @@ class Run:
             self.verdicts.append(verdict)
             if verdict == "NO_MAJOR_ISSUES":
                 return
-            before = fingerprint(plan)
-            self.agent(f"revise-{rnd}", self.args.plan, REVISE_PROMPT, role="planner")
-            if not self.args.dry_run:
-                after = fingerprint(plan)
-                if after is None or after == before:
-                    raise PipelineError(f"planner did not update {self.plan_rel} in revise round {rnd}")
+            if not self.agent_writing(self.plan_rel, f"revise-{rnd}", self.args.plan, REVISE_PROMPT,
+                                      "planner"):
+                raise PipelineError(f"planner did not update {self.plan_rel} in revise round {rnd}, "
+                                    "even when asked again")
 
     def implement(self) -> None:
         if not self.args.dry_run:

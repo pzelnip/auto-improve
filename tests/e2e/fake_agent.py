@@ -10,6 +10,7 @@ Environment:
                                                 `Error: fake failure` with no trailing newline
     FAKE_VERDICT=none                           the critic leaves out its VERDICT line
     FAKE_SKIP=plan|critique|revise|implement   exit 0 at that step without doing its work
+    FAKE_SKIP_ONCE=plan|critique|revise         as FAKE_SKIP, but do the work when asked again
     FAKE_LEAVE=staged                           after implementing, stage an uncommitted LEFTOVER file
     FAKE_LEAVE=switched|detached                after implementing, switch to branch `elsewhere` or detach HEAD
     FAKE_DELAY=SECONDS                          pause after each event (for --watch demos)
@@ -38,7 +39,11 @@ def artifact(kind: str) -> Path:
     return Path(re.search(rf"\.auto-improve/\w+/{kind}-\w+\.md", prompt).group(0))
 
 
-if "Examine this project" in prompt:
+retry = "Your last step was meant to write" in prompt
+if retry:
+    kind = re.search(r"\.auto-improve/\w+/(\w+)-\w+\.md", prompt).group(1)
+    step = "critique" if kind == "critique" else "revise" if artifact(kind).exists() else "plan"
+elif "Examine this project" in prompt:
     step = "plan"
 elif "Critique it" in prompt or "Re-examine" in prompt:
     step = "critique"
@@ -57,7 +62,7 @@ if os.environ.get("FAKE_FAIL") == step:
     print("Error: fake failure", end="", flush=True)
     sys.exit(1)
 
-if os.environ.get("FAKE_SKIP") == step:
+if os.environ.get("FAKE_SKIP") == step or (os.environ.get("FAKE_SKIP_ONCE") == step and not retry):
     pass
 elif step == "plan":
     artifact("improvements").write_text(f"## PLAN PROMPT\n{prompt}")

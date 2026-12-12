@@ -44,6 +44,9 @@ Environment variables control it:
   a JSON error event, then `Error: fake failure` as plain text with no trailing newline.
 - `FAKE_SKIP=plan|critique|revise|implement` makes it exit 0 at that step, with its usual events,
   but without doing the step's work. This simulates opencode's silent failures.
+- `FAKE_SKIP_ONCE=plan|critique|revise` does the same, but does the work when the step is asked
+  again with `RETRY_PROMPT`. The fake agent recognises that prompt and works out which step it is
+  from the file it names.
 - `FAKE_VERDICT=none` makes the critic write its file as usual but leave out the `VERDICT:` line
   (it also drops the colon from the `VERDICT:` examples in the prompt it records).
 - `FAKE_LEAVE=staged` makes the implementer stage an extra, uncommitted `LEFTOVER` file after
