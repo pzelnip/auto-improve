@@ -37,6 +37,9 @@ them. `Run.fmt(template, extra)` builds each prompt in this order:
 - **`REVISE_PROMPT` asks for a "Rejected feedback" section.** This stops the planner accepting
   every point, and records where the two models disagreed. That's often the most useful thing to
   read when reviewing a run.
+- **`RECRITIQUE_PROMPT` says to write the file, and that the reply isn't read.** "Overwrite
+  {critique} with your updated critique" was read by one opencode critic as permission to answer
+  in chat; the first-round prompt, which says "write", never had that problem.
 - **`RETRY_PROMPT` says a chat reply is discarded.** It's sent once, by resuming the session,
   when a plan, critique or revise step leaves its file missing or unchanged. The case that prompted
   it: an opencode critic did the round-2 review but put the whole critique in its final message

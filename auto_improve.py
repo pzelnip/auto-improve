@@ -123,8 +123,9 @@ End the critique with exactly one final line, either
 
 RECRITIQUE_PROMPT = """\
 {plan} has been revised in response to your critique. Re-examine it against
-the codebase and overwrite {critique} with your updated critique. Do not
-change any other files.
+the codebase, then write your updated critique to {critique}, replacing its
+contents. Only that file is read, not your reply. Do not change any other
+files.
 
 End the critique with exactly one final line, either
 `VERDICT: REVISE` or `VERDICT: NO_MAJOR_ISSUES`.
