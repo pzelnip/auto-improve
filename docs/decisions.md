@@ -23,7 +23,9 @@ else: kick it off, come back about an hour later, and find a branch.
 |---|---|
 | Harness and model chosen per phase with `--plan/--critique/--implement HARNESS[:MODEL]` | Any combination, all the same or all different. Choosing claude or opencode for a phase was arbitrary in the original workflow. |
 | Model strings passed **verbatim** to the harness's `--model` | Owner's explicit preference: no mapping table, no aliases. |
-| Flags only; **no config file** | Owner's choice. |
+| Flags, plus an optional **project-local `auto-improve.toml`**; flags override it | Good settings vary by project (e.g. `--max-improvements` small on a large codebase). The owner reversed the earlier "flags only" choice for this. Keys match the long flag names. There's no user-level or global config file. |
+| `yolo`, `dry-run`, `watch`, `cleanup` can't be set in `auto-improve.toml` | Bypassing permissions must be chosen per run, never inherited from a file in a (possibly cloned) repo. The others are per-invocation actions. Unknown keys are an error. |
+| `--generate-config` writes a starter file and never overwrites | Owner asked for it, so nobody has to remember the format. It's built from the parser, so it stays in sync with the flags. |
 | **No adapter framework**: one function per harness | Owner judged a pluggable adapter system premature with only two harnesses. Keep it simple until there's a real need. |
 | Python as a single-file uv script, standard library only | Easy to copy and run anywhere `uv` exists. pytest is a dev-only extra. |
 | Work happens in a **git worktree** on `auto-improve/<id>` | Your checkout is never touched, and you can keep working during a run. |
@@ -53,7 +55,7 @@ These came up while the tool was designed. Don't propose them again without a ne
 | Rejected | Chosen instead | Why |
 |---|---|---|
 | A bash script (the first sketch) | Python uv script | Bash gets awkward as options grow; Python is easier to test. |
-| A config file (`~/.config/auto-improve/config.toml`) plus flag overrides | Flags only | Owner's choice. |
+| A user-level config file (`~/.config/auto-improve/config.toml`) plus flag overrides | Flags, plus a project-local `auto-improve.toml` | Settings vary by project, not by user. (Flags only was the first choice; the owner later added the project file.) |
 | A pluggable adapter system for harnesses | One `*_cmd` function per harness | Owner: "way too premature" with two harnesses that are both `<tool> -p prompt`-style calls. |
 | Copying run files to `.git/auto-improve/<id>/` so they survive worktree removal | Commit the plan and critique to the run's branch | Owner wanted the results on the branch itself. |
 | `--watch` printing whole plan and critique files as they change | Activity lines plus a notice when a file is written | Plans run to roughly 250–500 lines. |

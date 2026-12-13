@@ -19,7 +19,10 @@ pytest is only needed for development; the script itself stays standard-library 
     commit, worktree removal, the write checks on each step, the implementer leaving staged files
     or another branch, the no-commits warning, clean git errors, `--watch` replaying a failed run
     or pointing at the branch of a finished one, and `--cleanup` (including refusing a running run
-    and unknown run IDs), and `--step-timeout` killing a hung step.
+    and unknown run IDs), and `--step-timeout` killing a hung step. They also cover `auto-improve.toml`: it supplies
+    settings, flags override it, `@FILE` focus is relative to the repo root, unknown or excluded
+    keys and bad values or TOML are rejected, and `--generate-config` round-trips the defaults,
+    keeps other flags and never overwrites.
 - **`tests/conftest.py`:**
   - The `ai` fixture loads a **fresh copy** of `auto_improve.py` for each test, so monkeypatching
     `TOOLS` and similar stays isolated.

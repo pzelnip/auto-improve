@@ -33,6 +33,7 @@ uv run --with pytest python -m pytest              # all tests (a few seconds, n
 uv run --with pytest python -m pytest -k focus     # a subset
 ./auto_improve.py --help
 ./auto_improve.py --plan claude --critique opencode --implement claude --dry-run   # show commands only
+./auto_improve.py --generate-config   # write a starter auto-improve.toml (per-project defaults; flags override it)
 ```
 
 ## Rules for changes

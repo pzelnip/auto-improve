@@ -41,7 +41,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import textwrap
 import time
+import tomllib
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -410,6 +412,8 @@ class Run:
         print(f"worktree   {self.worktree}\nbranch     {self.branch} (from {self.args.base})")
         if self.focus:
             print(f"focus      {clip(self.focus, 100)}")
+        if getattr(self.args, "config", None):
+            print(f"config     {self.args.config}")
         if self.args.dry_run:
             return
         self.git("worktree", "add", "-b", self.branch, str(self.worktree), self.args.base)
@@ -754,7 +758,92 @@ def cleanup(run_id: str) -> None:
         raise PipelineError(f"nothing found for run {run_id}")
 
 
-def main() -> int:
+# --- Config file --------------------------------------------------------------
+# Per-project defaults: flags > auto-improve.toml > built-in defaults. Keys are the
+# long flag names without "--"; the set comes from the parser, minus CONFIG_EXCLUDED.
+
+CONFIG_FILE = "auto-improve.toml"
+# yolo: bypassing permissions must be chosen each time, never inherited from a repo.
+# The rest are per-invocation actions, not project settings.
+CONFIG_EXCLUDED = {"yolo", "dry-run", "watch", "cleanup", "generate-config", "help"}
+CONFIG_EXAMPLES = {
+    "plan": "claude:opus", "critique": "opencode:openai/gpt-5", "implement": "claude:sonnet",
+    "step-timeout": 30, "setup": 'cp "$SOURCE_REPO/.env" .env && make setup',
+    "focus": "Improve readability; ignore ${PROJECT_ROOT}/tests",
+}
+
+
+def config_actions(parser: argparse.ArgumentParser) -> dict[str, argparse.Action]:
+    """Long option name (no dashes) -> action, for every option the config file may set."""
+    return {
+        opt[2:]: action
+        for action in parser._actions
+        for opt in action.option_strings
+        if opt.startswith("--") and opt[2:] not in CONFIG_EXCLUDED
+    }
+
+
+def load_config(repo: Path) -> argparse.Namespace | None:
+    """The repo's auto-improve.toml parsed as if its keys were flags, or None if there isn't one."""
+    path = repo / CONFIG_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = tomllib.loads(path.read_text())
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise PipelineError(f"{CONFIG_FILE}: {exc}")
+
+    def error(message: str):
+        raise PipelineError(f"{CONFIG_FILE}: {message}")
+
+    parser = build_parser()
+    parser.error = error
+    keys = config_actions(parser)
+    unknown = sorted(set(data) - set(keys))
+    if unknown:
+        error(f"unknown key {', '.join(unknown)}; valid: {', '.join(keys)}")
+    argv = []
+    for key, value in data.items():
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            error(f"{key} must be a string or number")
+        value = str(value)
+        if key == "focus" and value.startswith("@"):
+            value = "@" + str(repo / Path(value[1:]).expanduser())
+        argv.append(f"--{key}={value}")  # "=" so a value starting with "-" isn't read as a flag
+    args = parser.parse_args(argv)
+    check_args(args, error)
+    args.config = path
+    return args
+
+
+def toml_value(value: object) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return json.dumps(str(value))  # a JSON string is a valid TOML basic string
+
+
+def generate_config(parser: argparse.ArgumentParser, args: argparse.Namespace, repo: Path) -> None:
+    path = repo / CONFIG_FILE
+    if path.exists():
+        raise PipelineError(f"{path} already exists; remove it first")
+    blocks = [f"# auto-improve settings for this project. Command-line flags override these.\n"
+              f"# Not settable here: {', '.join('--' + k for k in sorted(CONFIG_EXCLUDED - {'help'}))}."]
+    for key, action in config_actions(parser).items():
+        value = getattr(args, action.dest)
+        help_text = textwrap.fill(action.help or "", 98, initial_indent="# ", subsequent_indent="# ")
+        if value is None:
+            line = f"# {key} = {toml_value(CONFIG_EXAMPLES.get(key, ''))}"
+        else:
+            line = f"{key} = {toml_value(value)}"
+        blocks.append(f"{help_text}\n{line}")
+    path.write_text("\n\n".join(blocks) + "\n")
+    print(f"wrote {path}")
+
+
+# --- CLI ----------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, epilog=placeholder_help(),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -767,6 +856,9 @@ def main() -> int:
     other = parser.add_mutually_exclusive_group()
     other.add_argument("--watch", metavar="RUN_ID", help="follow a run's progress from another terminal")
     other.add_argument("--cleanup", metavar="RUN_ID", help="remove a run's worktree and branch")
+    other.add_argument("--generate-config", action="store_true",
+                       help=f"write a starter {CONFIG_FILE} at the repo root, holding the defaults "
+                            f"and any other flags given")
     parser.add_argument("--rounds", type=int, default=2, help="max critique/revise cycles (default 2)")
     parser.add_argument("--max-improvements", type=int, default=5, metavar="N",
                         help="most improvements the plan may include; the planner ranks what it "
@@ -784,17 +876,32 @@ def main() -> int:
     parser.add_argument("--setup", help="shell command run in the worktree first; $SOURCE_REPO is the original checkout")
     parser.add_argument("--yolo", action="store_true", help="bypass all harness permission checks")
     parser.add_argument("--dry-run", action="store_true", help="print the commands without running anything")
-    args = parser.parse_args()
-    if args.rounds < 1:
-        parser.error("--rounds must be at least 1")
-    if args.max_improvements < 1:
-        parser.error("--max-improvements must be at least 1")
-    if args.step_timeout is not None and args.step_timeout <= 0:
-        parser.error("--step-timeout must be greater than 0")
+    return parser
 
+
+def check_args(args: argparse.Namespace, error: Callable[[str], object]) -> None:
+    if args.rounds < 1:
+        error("--rounds must be at least 1")
+    if args.max_improvements < 1:
+        error("--max-improvements must be at least 1")
+    if args.step_timeout is not None and args.step_timeout <= 0:
+        error("--step-timeout must be greater than 0")
+
+
+def main() -> int:
+    parser = build_parser()
     try:
         repo = Path(git("rev-parse", "--show-toplevel"))
     except PipelineError:
+        repo = None
+    try:
+        config = load_config(repo) if repo else None
+    except PipelineError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    args = parser.parse_args(namespace=config)
+    check_args(args, parser.error)
+    if repo is None:
         parser.error("must be run inside a git repository")
 
     try:
@@ -802,6 +909,8 @@ def main() -> int:
             watch(args.watch)
         elif args.cleanup:
             cleanup(args.cleanup)
+        elif args.generate_config:
+            generate_config(parser, args, repo)
         else:
             missing = [f"--{n}" for n in ("plan", "critique", "implement") if not getattr(args, n)]
             if missing:

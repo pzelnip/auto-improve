@@ -61,6 +61,7 @@ To see the valid models:
 | `--focus TEXT\|@FILE` | Steer the plan toward an area. See below. |
 | `--yolo` | Bypass harness permission checks. Without it, Claude gets an allowlist of common tools, and opencode uses your own permission config. |
 | `--dry-run` | Print each command that would run, without running anything. |
+| `--generate-config` | Write a starter `auto-improve.toml` at the repo root. See below. |
 | `--watch RUN_ID` | Follow a run live from another terminal. |
 | `--cleanup RUN_ID` | Remove a run's worktree (if any) and its branch. |
 
@@ -71,6 +72,39 @@ auto-improve --yolo \
   --plan claude:claude-opus-5-5 --critique opencode:opencode/big-pickle --implement claude:claude-opus-5-5 \
   --rounds 2 --setup 'cp "$SOURCE_REPO/.env" .env && make setup'
 ```
+
+### Per-project config: `auto-improve.toml`
+
+Good settings vary by project. A large codebase might want a small `--max-improvements` so each
+branch stays reviewable, while a small one can take more. Put an `auto-improve.toml` at the root of
+the repository and it supplies the defaults for runs there:
+
+```toml
+plan = "claude:opus"
+critique = "opencode:openai/gpt-5"
+implement = "claude:sonnet"
+max-improvements = 3
+step-timeout = 30
+setup = 'cp "$SOURCE_REPO/.env" .env && make setup'
+focus = """
+Improve readability; ignore ${PROJECT_ROOT}/tests
+"""
+```
+
+- Precedence: **command-line flags, then `auto-improve.toml`, then the built-in defaults.**
+  Without the file, nothing changes.
+- Keys are the long flag names without `--`: `plan`, `critique`, `implement`, `rounds`,
+  `max-improvements`, `step-timeout`, `base`, `setup`, `focus`.
+- A relative `focus = "@FILE"` path is relative to the repo root.
+- An unknown key or a bad value is an error naming the file, before anything runs.
+- `yolo` can't be set here. Bypassing permission checks should be chosen each time, not inherited
+  from a file in someone's repo. `dry-run`, `watch` and `cleanup` are per-invocation actions, so
+  they can't be set here either.
+- `auto-improve --generate-config` writes a starter file containing every supported key, each with
+  its help text. It writes the defaults, plus any other flags given on the same command line
+  (`--generate-config --max-improvements 3`). Keys without a default are written commented out. It
+  never overwrites an existing file.
+- The run header shows `config` when the file was used.
 
 ### Steering with `--focus`
 

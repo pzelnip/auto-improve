@@ -357,3 +357,149 @@ def test_step_timeout_rejects_negative(cli):
             "--step-timeout", "-1")
 
     assert exc.value.code == 2
+
+
+def write_config(repo, text):
+    (repo / "auto-improve.toml").write_text(text)
+
+
+PHASES = 'plan = "claude"\ncritique = "opencode"\nimplement = "claude"\n'
+
+
+def test_config_supplies_phases(cli, repo):
+    write_config(repo, PHASES)
+
+    code, out, run_id = cli()
+
+    assert code == 0
+    assert "config     " in out
+    assert "Write at most the top 5 as a plan" in committed(run_id, "improvements")
+
+
+def test_config_max_improvements_reaches_the_plan(cli, repo):
+    write_config(repo, PHASES + "max-improvements = 2\n")
+
+    code, out, run_id = cli()
+
+    assert "Write at most the top 2 as a plan" in committed(run_id, "improvements")
+
+
+def test_flag_overrides_config(cli, repo):
+    write_config(repo, PHASES + "max-improvements = 2\n")
+
+    code, out, run_id = cli("--max-improvements", "4")
+
+    assert "Write at most the top 4 as a plan" in committed(run_id, "improvements")
+
+
+def test_config_focus_file_is_relative_to_repo_root(cli, repo, monkeypatch):
+    write_config(repo, PHASES + 'focus = "@guidance.md"\n')
+    (repo / "guidance.md").write_text("look only at docs\n")
+    (repo / "sub").mkdir()
+    monkeypatch.chdir(repo / "sub")
+
+    code, out, run_id = cli()
+
+    assert code == 0
+    assert "look only at docs" in committed(run_id, "improvements")
+
+
+def test_config_rejects_unknown_key(cli, repo):
+    write_config(repo, PHASES + "max-improvment = 2\n")
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: unknown key max-improvment" in out
+
+
+def test_config_rejects_yolo(cli, repo):
+    write_config(repo, PHASES + "yolo = true\n")
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: unknown key yolo" in out
+
+
+def test_config_rejects_bad_harness(cli, repo):
+    write_config(repo, 'plan = "nope"\n')
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: argument --plan: unknown harness 'nope'" in out
+
+
+def test_config_rejects_out_of_range_value(cli, repo):
+    write_config(repo, "rounds = 0\n")
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: --rounds must be at least 1" in out
+
+
+def test_config_rejects_list_value(cli, repo):
+    write_config(repo, 'base = ["main"]\n')
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: base must be a string or number" in out
+
+
+def test_config_rejects_malformed_toml(cli, repo):
+    write_config(repo, "rounds = \n")
+
+    code, out, run_id = cli()
+
+    assert code == 1
+    assert "auto-improve.toml: " in out
+
+
+def test_generated_config_loads_back_as_the_defaults(ai, cli, repo):
+    code, out, _ = cli("--generate-config")
+
+    config = ai.load_config(repo)
+    text = (repo / "auto-improve.toml").read_text()
+    assert code == 0
+    assert (config.rounds, config.max_improvements, config.base) == (2, 5, "main")
+    assert (config.plan, config.step_timeout, config.focus, config.setup) == (None, None, None, None)
+    assert set(ai.config_actions(ai.build_parser())) == {
+        "plan", "critique", "implement", "rounds", "max-improvements", "step-timeout", "base",
+        "focus", "setup",
+    }
+    assert "# plan = " in text
+    assert "# step-timeout = " in text
+    assert "yolo =" not in text
+
+
+def test_generate_config_keeps_other_flags(cli, repo):
+    cli("--generate-config", "--max-improvements", "3", "--plan", "claude:opus")
+
+    text = (repo / "auto-improve.toml").read_text()
+    assert "\nmax-improvements = 3\n" in text
+    assert '\nplan = "claude:opus"\n' in text
+
+
+def test_generate_config_never_overwrites(cli, repo):
+    write_config(repo, "rounds = 3\n")
+
+    code, out, _ = cli("--generate-config")
+
+    assert code == 1
+    assert "already exists" in out
+    assert (repo / "auto-improve.toml").read_text() == "rounds = 3\n"
+
+
+def test_uncommented_generated_config_runs(cli, repo):
+    cli("--generate-config")
+    path = repo / "auto-improve.toml"
+    path.write_text(path.read_text().replace("# plan = ", "plan = ")
+                    .replace("# critique = ", "critique = ").replace("# implement = ", "implement = "))
+
+    code, out, _ = cli("--dry-run")
+
+    assert code == 0
+    assert "<plan prompt>" in out

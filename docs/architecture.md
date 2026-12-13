@@ -11,7 +11,24 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
 | Focus guidance | `PLACEHOLDERS` registry, `read_focus`, `expand_placeholders`, `placeholder_help`. |
 | Pipeline | `parse_verdict`, `Spec` / `parse_spec`, `PipelineError`, and the `Run` class, which does one pipeline run. |
 | Watch & cleanup | `find_worktree`, `run_status`, `format_event`, `watch` / `watch_once`, `cleanup`. |
-| `main()` | argparse, then dispatches to `watch`, `cleanup` or `Run(...).execute()`. |
+| Config file | `CONFIG_FILE`, `CONFIG_EXCLUDED`, `config_actions`, `load_config`, `generate_config`. |
+| CLI | `build_parser`, `check_args`, `main()`, which dispatches to `watch`, `cleanup`, `generate_config` or `Run(...).execute()`. |
+
+## Startup and `auto-improve.toml`
+
+`main()` finds the repo root first, then `load_config` reads `<root>/auto-improve.toml` if it's there.
+
+- The keys are the parser's long options minus `CONFIG_EXCLUDED` (`yolo`, `dry-run`, `watch`,
+  `cleanup`, `generate-config`). A new flag is therefore settable in the file automatically.
+  Exclude it there if it shouldn't be.
+- Each value is turned back into `--key=value` and parsed by a second parser whose `error` raises
+  `PipelineError("auto-improve.toml: ...")`. Type conversion, `parse_spec` and `check_args` are
+  the same as for flags.
+- The resulting namespace is passed to `parser.parse_args(namespace=...)`. argparse only fills in
+  defaults for attributes the namespace lacks, so flags override the file, and the file overrides
+  the defaults.
+- `generate_config` walks the same key list and writes each key's help text and current value.
+  Keys that are `None` are written commented out, using an example from `CONFIG_EXAMPLES`.
 
 ## A run, step by step (`Run.execute`)
 
