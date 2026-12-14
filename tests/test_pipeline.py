@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import git
+from conftest import git, worktree
 
 
 def committed(run_id, name):
@@ -24,7 +24,7 @@ def test_successful_run_leaves_only_a_branch(cli, repo):
         "Add NOTES",
     ]
     assert len(git("worktree", "list").splitlines()) == 1
-    assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
+    assert not (worktree(run_id)).exists()
     assert "warning: the implementer made no commits" not in out
 
 
@@ -72,7 +72,7 @@ def test_max_improvements_reaches_plan_critique_revise_and_implement(cli, repo, 
                             "--max-improvements", "3")
 
     plan = committed(run_id, "improvements")
-    logs = repo.parent / f"project-auto-improve-{run_id}" / ".auto-improve" / run_id / "logs"
+    logs = worktree(run_id) / ".auto-improve" / run_id / "logs"
     implement = next(logs.glob("*-implement.cmd")).read_text()
     assert code == 0
     assert "Write at most the top 3 as a plan" in plan
@@ -97,7 +97,7 @@ def test_failed_run_keeps_worktree_and_watch_replays_it(ai, cli, repo, monkeypat
 
     watched = capsys.readouterr().out
     assert code == 1
-    assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
+    assert (worktree(run_id)).is_dir()
     assert "→ Read README.md" in watched
     assert "== run failed: implement exited 1" in watched
     assert "    Error: fake failure" in watched
@@ -110,8 +110,29 @@ def test_cleanup_removes_worktree_and_branch(cli, repo, monkeypatch):
     code, out, _ = cli("--cleanup", run_id)
 
     assert code == 0
-    assert not (repo.parent / f"project-auto-improve-{run_id}").exists()
+    assert not (worktree(run_id)).exists()
     assert git("branch", "--list", f"auto-improve/{run_id}") == ""
+
+
+def test_worktree_dir_moves_the_worktree(cli, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+
+    _, out, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                         "--worktree-dir", "../elsewhere")
+
+    assert (tmp_path / "elsewhere" / f"project-{run_id}").is_dir()
+    assert not worktree(run_id).exists()
+
+
+def test_cleanup_finds_a_worktree_outside_the_default(cli, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+    _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
+                       "--worktree-dir", str(tmp_path / "elsewhere"))
+
+    code, _, _ = cli("--cleanup", run_id)
+
+    assert code == 0
+    assert not (tmp_path / "elsewhere" / f"project-{run_id}").exists()
 
 
 def test_staged_leftovers_are_not_swept_into_the_plan_commit(cli, repo, monkeypatch):
@@ -122,12 +143,12 @@ def test_staged_leftovers_are_not_swept_into_the_plan_commit(cli, repo, monkeypa
     files = git("show", "--name-only", "--format=", f"auto-improve/{run_id}").splitlines()
     assert code == 0
     assert files and all(f.startswith(f".auto-improve/{run_id}/") for f in files)
-    assert (repo.parent / f"project-auto-improve-{run_id}").is_dir()
+    assert (worktree(run_id)).is_dir()
     assert "implementer left uncommitted changes" in out
 
 
 def status(repo, run_id):
-    return (repo.parent / f"project-auto-improve-{run_id}" / ".auto-improve" / run_id
+    return (worktree(run_id) / ".auto-improve" / run_id
             / "status").read_text()
 
 
@@ -153,8 +174,8 @@ def test_detached_head_fails_the_run_and_keeps_worktree(cli, repo, monkeypatch):
 
 def test_worktree_path_collision_is_a_clean_error(ai, cli, repo, monkeypatch):
     monkeypatch.setattr(ai.uuid, "uuid4", lambda: SimpleNamespace(hex="deadbeef" * 4))
-    (repo.parent / "project-auto-improve-deadbeef").mkdir()
-    (repo.parent / "project-auto-improve-deadbeef" / "file").write_text("x\n")
+    worktree("deadbeef").mkdir(parents=True)
+    (worktree("deadbeef") / "file").write_text("x\n")
 
     code, out, _ = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
 
@@ -264,7 +285,7 @@ def test_setup_runs_in_worktree_with_source_repo(cli, repo, monkeypatch):
     _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude",
                        "--setup", 'echo "$SOURCE_REPO" > from-setup.txt')
 
-    written = (repo.parent / f"project-auto-improve-{run_id}" / "from-setup.txt").read_text()
+    written = (worktree(run_id) / "from-setup.txt").read_text()
     assert Path(written.strip()).resolve() == repo.resolve()
 
 
@@ -300,14 +321,13 @@ def test_rounds_limit_stops_the_loop(cli, monkeypatch):
 def test_cleanup_refuses_a_running_run(cli, repo, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL", "plan")
     _, _, run_id = cli("--plan", "claude", "--critique", "claude", "--implement", "claude")
-    worktree = repo.parent / f"project-auto-improve-{run_id}"
-    (worktree / ".auto-improve" / run_id / "status").write_text(f"running pid={os.getpid()}\n")
+    (worktree(run_id) / ".auto-improve" / run_id / "status").write_text(f"running pid={os.getpid()}\n")
 
     code, out, _ = cli("--cleanup", run_id)
 
     assert code == 1
     assert "still running" in out
-    assert worktree.is_dir()
+    assert worktree(run_id).is_dir()
 
 
 def test_watch_after_success_points_to_branch(ai, cli):
@@ -404,6 +424,17 @@ def test_config_focus_file_is_relative_to_repo_root(cli, repo, monkeypatch):
     assert "look only at docs" in committed(run_id, "improvements")
 
 
+def test_config_worktree_dir_is_relative_to_repo_root(cli, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "plan")
+    write_config(repo, PHASES + 'worktree-dir = "../from-config"\n')
+    (repo / "sub").mkdir()
+    monkeypatch.chdir(repo / "sub")
+
+    _, _, run_id = cli()
+
+    assert (tmp_path / "from-config" / f"project-{run_id}").is_dir()
+
+
 def test_config_rejects_unknown_key(cli, repo):
     write_config(repo, PHASES + "max-improvment = 2\n")
 
@@ -465,10 +496,11 @@ def test_generated_config_loads_back_as_the_defaults(ai, cli, repo):
     text = (repo / "auto-improve.toml").read_text()
     assert code == 0
     assert (config.rounds, config.max_improvements, config.base) == (2, 5, "main")
+    assert config.worktree_dir == "~/.auto-improve/worktrees"
     assert (config.plan, config.step_timeout, config.focus, config.setup) == (None, None, None, None)
     assert set(ai.config_actions(ai.build_parser())) == {
         "plan", "critique", "implement", "rounds", "max-improvements", "step-timeout", "base",
-        "focus", "setup",
+        "focus", "setup", "worktree-dir",
     }
     assert "# plan = " in text
     assert "# step-timeout = " in text

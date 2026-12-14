@@ -13,7 +13,8 @@ One command runs the whole loop:
 4. **Implement:** a fresh agent session implements the plan as one isolated commit per improvement,
    running the project's tests before each commit.
 
-All of this happens in a separate git worktree, so your checkout is never touched. When a run
+All of this happens in a separate git worktree under `~/.auto-improve/worktrees/` (change it with
+`--worktree-dir`), so your checkout is never touched. When a run
 succeeds, the result is a branch `auto-improve/<run id>`. It holds the implementation commits,
 plus a final commit with the plan and the final critique in `.auto-improve/<run id>/`. Review it,
 drop any commits you don't want, and merge.
@@ -57,6 +58,7 @@ To see the valid models:
 | `--max-improvements N` | Most improvements the plan may include (default 5). The planner ranks everything it finds, keeps the top N, and lists the rest under "Deferred" in the plan, where they're recorded but not implemented. |
 | `--step-timeout MINUTES` | Fail the run if `--setup` or any single agent step runs longer than this (default: no limit). The step's whole process group is killed. |
 | `--base BRANCH` | Branch to cut the worktree from (default `main`). |
+| `--worktree-dir DIR` | Where run worktrees go, as `DIR/<repo>-<run id>` (default `~/.auto-improve/worktrees`). A relative `DIR` is relative to the repo root. |
 | `--setup CMD` | Shell command run in the new worktree before any agent starts, for example to copy a `.env` and build a virtualenv. `$SOURCE_REPO` is set to your original checkout. Single-quote it. |
 | `--focus TEXT\|@FILE` | Steer the plan toward an area. See below. |
 | `--yolo` | Bypass harness permission checks. Without it, Claude gets an allowlist of common tools, and opencode uses your own permission config. |

@@ -23,6 +23,7 @@ def ai():
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     """A throwaway git repo with one commit on main, used as the working directory."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     monkeypatch.setenv("GIT_AUTHOR_NAME", "Test")
@@ -66,3 +67,8 @@ def cli(ai, repo, monkeypatch, capsys):
 
 def git(*argv):
     return subprocess.run(["git", *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def worktree(run_id):
+    """Where a run's worktree goes by default, under the test's HOME."""
+    return Path(os.environ["HOME"]) / ".auto-improve" / "worktrees" / f"project-{run_id}"

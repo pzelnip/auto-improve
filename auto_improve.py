@@ -7,8 +7,8 @@
 
 Each phase runs a terminal agent harness headlessly, chosen per phase as
 `harness[:model]`. The model string is passed verbatim to the harness's own
---model flag. All work happens in a fresh git worktree on a new branch
-`auto-improve/<run id>`. Working files (plan, critiques, logs) live in the
+--model flag. All work happens in a fresh git worktree (under
+~/.auto-improve/worktrees by default) on a new branch `auto-improve/<run id>`. Working files (plan, critiques, logs) live in the
 self-ignored `.auto-improve/<run id>/` inside it. On success the plan and
 final critique are committed there as a last commit and the worktree is
 removed, leaving just the branch. A failed run keeps its worktree for
@@ -306,7 +306,8 @@ class Run:
 
     def __post_init__(self) -> None:
         self.branch = f"auto-improve/{self.run_id}"
-        self.worktree = self.repo.parent / f"{self.repo.name}-auto-improve-{self.run_id}"
+        worktree_dir = self.repo / Path(self.args.worktree_dir).expanduser()
+        self.worktree = worktree_dir.resolve() / f"{self.repo.name}-{self.run_id}"
         self.art_rel = Path(".auto-improve") / self.run_id
         self.art = self.worktree / self.art_rel
         self.logs = self.art / "logs"
@@ -416,6 +417,7 @@ class Run:
             print(f"config     {self.args.config}")
         if self.args.dry_run:
             return
+        self.worktree.parent.mkdir(parents=True, exist_ok=True)
         self.git("worktree", "add", "-b", self.branch, str(self.worktree), self.args.base)
         self.logs.mkdir(parents=True)
         (self.art.parent / ".gitignore").write_text("*\n")
@@ -843,6 +845,9 @@ def generate_config(parser: argparse.ArgumentParser, args: argparse.Namespace, r
 # --- CLI ----------------------------------------------------------------------
 
 
+DEFAULT_WORKTREE_DIR = "~/.auto-improve/worktrees"
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, epilog=placeholder_help(),
@@ -866,6 +871,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--step-timeout", type=float, metavar="MINUTES",
                         help="fail the run if --setup or any agent step takes longer (default: no limit)")
     parser.add_argument("--base", default="main", help="branch to cut the worktree from (default main)")
+    parser.add_argument("--worktree-dir", default=DEFAULT_WORKTREE_DIR, metavar="DIR",
+                        help="where run worktrees go, as DIR/<repo>-<run id>; a relative DIR is "
+                             f"relative to the repo root (default {DEFAULT_WORKTREE_DIR})")
     parser.add_argument(
         "--focus", metavar="TEXT|@FILE",
         help="steer the plan: guidance added to the plan and first critique prompts (it doesn't "

@@ -29,6 +29,7 @@ else: kick it off, come back about an hour later, and find a branch.
 | **No adapter framework**: one function per harness | Owner judged a pluggable adapter system premature with only two harnesses. Keep it simple until there's a real need. |
 | Python as a single-file uv script, standard library only | Easy to copy and run anywhere `uv` exists. pytest is a dev-only extra. |
 | Work happens in a **git worktree** on `auto-improve/<id>` | Your checkout is never touched, and you can keep working during a run. |
+| Worktrees go in **`~/.auto-improve/worktrees/<repo>-<id>`** by default; `--worktree-dir` overrides it | Kept worktrees from failed runs were piling up as siblings of the checkout. Outside the project, nothing walks into the worktree (your test runner, linters, IDE) and the agents don't walk up into your checkout's `CLAUDE.md`/`AGENTS.md` or `node_modules`. |
 | Unique **run ID** in every name (branch, worktree, files) | Never collides with existing files (e.g. a stray `improvements.md`) or earlier runs. |
 | Files under **`.auto-improve/<id>/`** | Owner asked that committed plan/critique files go in a folder named after the run. |
 | On success: **commit the plan and final critique, then remove the worktree**, leaving just the branch | Owner's request. An earlier version left files only in the worktree, and removing the worktree lost them. |
@@ -58,6 +59,9 @@ These came up while the tool was designed. Don't propose them again without a ne
 | A user-level config file (`~/.config/auto-improve/config.toml`) plus flag overrides | Flags, plus a project-local `auto-improve.toml` | Settings vary by project, not by user. (Flags only was the first choice; the owner later added the project file.) |
 | A pluggable adapter system for harnesses | One `*_cmd` function per harness | Owner: "way too premature" with two harnesses that are both `<tool> -p prompt`-style calls. |
 | Copying run files to `.git/auto-improve/<id>/` so they survive worktree removal | Commit the plan and critique to the run's branch | Owner wanted the results on the branch itself. |
+| Worktrees as siblings of the checkout (`<parent>/<repo>-auto-improve-<id>`) | `~/.auto-improve/worktrees/` | Kept worktrees cluttered the directory holding your projects. |
+| Nesting worktrees inside the checkout's `.auto-improve/` | `~/.auto-improve/worktrees/` | Agents would also load the checkout's `CLAUDE.md`/`AGENTS.md`; your test runner and linters would find a second copy of the project; Node would resolve the checkout's `node_modules`. Still possible with `--worktree-dir .auto-improve`. |
+| Worktrees under `<repo>/.git/` | `~/.auto-improve/worktrees/` | Claude Code guards writes inside `.git`. |
 | `--watch` printing whole plan and critique files as they change | Activity lines plus a notice when a file is written | Plans run to roughly 250–500 lines. |
 | `--watch` showing only step start and finish | Activity lines plus file notices | Too little to follow a run. |
 | Naming the option `--plan-prompt` | `--focus` | `--plan-prompt` reads as if it replaces the prompt; the guidance is only added to it. |

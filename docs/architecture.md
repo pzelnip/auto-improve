@@ -36,8 +36,10 @@ only the standard library, and needs Python 3.12 or newer. Its sections, in orde
    If your checkout has uncommitted changes, print a note that they won't be included.
 2. **`create_worktree`:**
    - Print the run ID.
-   - Run `git worktree add -b auto-improve/<id> <parent>/<repo>-auto-improve-<id> <base>`. The
-     worktree is a sibling of your checkout.
+   - Run `git worktree add -b auto-improve/<id> <worktree-dir>/<repo>-<id> <base>`, creating
+     `--worktree-dir` (default `~/.auto-improve/worktrees`) first. A relative `--worktree-dir` is
+     resolved from the repo root. `--watch` and `--cleanup` find the worktree through
+     `git worktree list`, so they work wherever it is.
    - Create `.auto-improve/<id>/logs/`.
    - Write `.auto-improve/.gitignore`, containing `*`, so all working files are ignored.
    - Write the status file.
