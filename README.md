@@ -96,8 +96,8 @@ Improve readability; ignore ${PROJECT_ROOT}/tests
 - Precedence: **command-line flags, then `auto-improve.toml`, then the built-in defaults.**
   Without the file, nothing changes.
 - Keys are the long flag names without `--`: `plan`, `critique`, `implement`, `rounds`,
-  `max-improvements`, `step-timeout`, `base`, `setup`, `focus`.
-- A relative `focus = "@FILE"` path is relative to the repo root.
+  `max-improvements`, `step-timeout`, `base`, `worktree-dir`, `setup`, `focus`.
+- A relative `focus = "@FILE"` path or `worktree-dir` is relative to the repo root.
 - An unknown key or a bad value is an error naming the file, before anything runs.
 - `yolo` can't be set here. Bypassing permission checks should be chosen each time, not inherited
   from a file in someone's repo. `dry-run`, `watch` and `cleanup` are per-invocation actions, so
